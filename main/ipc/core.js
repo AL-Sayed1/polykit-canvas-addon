@@ -17,10 +17,11 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
   api.ipc.handle('saveLogin', async ({ baseUrl, token } = {}) => {
     const url = normalizeCanvasUrl(baseUrl);
     if (!url) return { success: false, message: CANVAS_URL_HINT };
-    const cleanToken = String(token || '').trim();
+    const prev = stateStore.get();
+    // A blank token keeps the saved one, but only for the site it was saved for.
+    const cleanToken = String(token || '').trim() || (url === prev.baseUrl ? prev.token : '');
     if (!cleanToken) return { success: false, message: 'Paste your Canvas access token (Account → Settings → Approved Integrations → + New Access Token).' };
 
-    const prev = stateStore.get();
     stateStore.save({ baseUrl: url, token: cleanToken });
     client.reloadConfig();
     try {

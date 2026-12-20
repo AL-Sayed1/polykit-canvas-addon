@@ -10,7 +10,7 @@
       <div class="section-heading"><span>Grades Overview</span></div>
       ${courses.length ? courses.map((c) => {
         const g = c.currentGrade || (c.currentScore !== null && c.currentScore !== undefined ? `${c.currentScore}%` : '—');
-        return `<div class="canvas-row">
+        return `<div class="canvas-row" data-grade-row="${esc(c.id)}">
           <div><div class="mono" style="font-size:11px;color:var(--text-tertiary)">${esc(c.code)}</div><strong>${esc(c.title)}</strong></div>
           <div class="wrap-flex">
             <span class="pill pill-accent mono">${esc(g)}</span>
@@ -21,6 +21,12 @@
     </div>`;
     container.querySelectorAll('[data-grade-course]').forEach((b) => {
       b.addEventListener('click', () => openCourse(b.dataset.gradeCourse, 'grades'));
+    });
+    // The whole row opens the course's grades; the button is what the keyboard reaches.
+    container.querySelectorAll('[data-grade-row]').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (!e.target.closest('button')) openCourse(row.dataset.gradeRow, 'grades');
+      });
     });
   }
 

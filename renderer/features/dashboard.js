@@ -44,7 +44,7 @@
               </div>
             </div>
             <div class="canvas-course-body">
-              <div class="canvas-course-title" data-open-course="${esc(c.id)}" data-open-tab="modules">${esc(c.title)}</div>
+              <button type="button" class="canvas-course-title" data-open-course="${esc(c.id)}" data-open-tab="modules">${esc(c.title)}</button>
               <div class="canvas-course-meta">${esc(c.term || 'Active Course')}</div>
             </div>
             <div class="canvas-course-quick">
@@ -85,6 +85,12 @@
     container.innerHTML = `<div class="canvas-dash-grid"><div>${cardsHtml}</div>${railHtml}</div>`;
     container.querySelectorAll('[data-open-course]').forEach((el) => {
       el.addEventListener('click', () => openCourse(el.dataset.openCourse, el.dataset.openTab || 'modules'));
+    });
+    // The rest of a course card opens its modules too; the title button is what the keyboard reaches.
+    container.querySelectorAll('.canvas-course-card').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (!e.target.closest('button')) openCourse(card.dataset.cid, 'modules');
+      });
     });
     container.querySelector('#canvas-dash-pull-quiz')?.addEventListener('click', () => openQuizImport?.());
     container.querySelector('#canvas-dash-inbox')?.addEventListener('click', () => openInbox?.());

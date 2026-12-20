@@ -152,10 +152,6 @@
           error: fi?.success ? '' : (fi?.message || 'Files unavailable.'),
           vaultEntry: vEntry,
           vaultFiles: vFiles,
-          onVaultChanged: (nextStatus) => {
-            if (nextStatus) vaultStatus = { courses: nextStatus.courses || {}, files: nextStatus.files || [] };
-            renderWorkspace();
-          },
           api,
         });
       } else if (tab === 'assignments') {
@@ -177,6 +173,10 @@
       }
     };
 
+    // The course menu changes rarely: kept, so switching tabs draws it at once instead of emptying it.
+    const tabsByCourse = new Map();
+    let renderSeq = 0; // a render that waited for Canvas gives up when a newer one has started
+
     const openCourse = async (cid, tab = 'modules', pageSlug = '') => {
       mode = 'course';
       activeCourseId = String(cid);
@@ -189,6 +189,7 @@
       const body = hubSection?.querySelector('#pk-canvas-body');
       const top = hubSection?.querySelector('#pk-canvas-top');
       if (!body || !top) return;
+      const seq = ++renderSeq;
 
       if (!auth.authenticated) {
         top.innerHTML = '';
@@ -324,12 +325,20 @@
         pkRoot.CanvasGradesView?.renderOverview({ container: body, cache, openCourse });
       } else if (mode === 'inbox') {
         const res = await api.invoke('conversations');
+        if (seq !== renderSeq) return;
         pkRoot.CanvasInboxView?.render({ container: body, conversations: res?.data || cache.messages || [], api });
       } else if (mode === 'course' && activeCourseId) {
         const course = courses.find((c) => String(c.id) === activeCourseId) || { id: activeCourseId, code: `C${activeCourseId}`, title: `Course ${activeCourseId}` };
         const vKey = `canvas:${String(course.id).replace(/^canvas:/, '')}`;
         const vEntry = vaultStatus.courses?.[vKey] || null;
-        const offlineBtnHtml = pkRoot.CanvasOfflineButton?.html ? pkRoot.CanvasOfflineButton.html(vEntry) : '';
+        const offlineBtnHtml = pkRoot.CanvasOfflineButton?.html ? pkRoot.CanvasOfflineButton.html(vEntry, vKey) : '';
+        let courseTabs = tabsByCourse.get(activeCourseId);
+        if (!courseTabs) {
+          const res = await api.invoke('courseTabs', { courseId: activeCourseId }).catch(() => null);
+          if (seq !== renderSeq) return;
+          courseTabs = res?.data || [];
+          if (res?.success) tabsByCourse.set(activeCourseId, courseTabs);
+        }
         body.innerHTML = `<div class="split-view canvas-split-view">
           <aside class="split-list canvas-rail-pane" id="pk-canvas-rail-pane">
             <div id="pk-canvas-rail"></div>
@@ -371,14 +380,8 @@
             entry: vEntry,
             sync: async () => {
               const r = await pkRoot.polykit?.vault?.syncCourse?.(vKey, course.code, true, course.title, 'canvas');
-              if (r?.success) {
-                vaultStatus = { courses: r.status?.courses || {}, files: r.status?.files || [] };
-                api.toast(`Synced ${r.indexedFiles || 0} Canvas file(s) offline.`);
-                renderWorkspace();
-                return true;
-              }
-              api.toast(r?.message || 'Offline sync failed.');
-              return false;
+              // vault.onUpdated draws the course again; this only says what happened.
+              api.toast(r?.success ? `Synced ${r.indexedFiles || 0} Canvas file(s) offline.` : (r?.message || 'Offline sync failed.'));
             },
             searchFiles: () => {
               const q = `in:${course.code} files: `;
@@ -406,15 +409,19 @@
         }
         body.querySelector('#canvas-ws-back-dash')?.addEventListener('click', () => { mode = 'dashboard'; renderWorkspace(); });
         body.querySelector('#canvas-ws-open-web')?.addEventListener('click', () => pkRoot.polykit?.window?.openExternal?.(course.url));
-        const tabsRes = await api.invoke('courseTabs', { courseId: activeCourseId }).catch(() => null);
         pkRoot.CanvasCourseRail?.render({
           container: body.querySelector('#pk-canvas-rail'),
-          tabs: tabsRes?.data || [],
+          tabs: courseTabs,
           activeTab: activeCourseTab,
           onSelect: (t) => { activeCourseTab = t; renderWorkspace(); },
         });
         const mainEl = body.querySelector('#pk-canvas-course-main');
-        await renderCourseBody(mainEl, activeCourseId, activeCourseTab);
+        try {
+          await renderCourseBody(mainEl, activeCourseId, activeCourseTab);
+        } catch (err) {
+          mainEl.innerHTML = `<div class="canvas-inline-alert" role="alert">${esc(err?.message || 'Canvas did not answer.')} Choose the tab again to retry.</div>`;
+          return;
+        }
         if (initialPageSlug && activeCourseTab === 'pages') {
           const p = await api.invoke('page', { courseId: activeCourseId, slug: initialPageSlug });
           if (p?.success) await pkRoot.CanvasPagesView?.renderReader({ container: mainEl, title: p.data?.title, html: p.data?.sanitizedHtml, htmlUrl: p.data?.html_url, api, onBack: () => renderCourseBody(mainEl, activeCourseId, 'pages') });
@@ -476,6 +483,7 @@
         displayName: auth.userInfo.name || auth.userInfo.short_name || '',
         username: auth.userInfo.login_id || auth.userInfo.primary_email || '',
         avatarUrl: auth.userInfo.avatar_url || '',
+        siteUrl: auth.baseUrl || '',
       } : null),
       openConnect,
       signOut: async () => { await api.invoke('logout'); },
@@ -483,7 +491,7 @@
 
     api.status.add({
       id: 'canvas',
-      label: (online) => (auth.tokenExpired ? 'Canvas · Token expired' : online ? 'Canvas · Connected' : 'Canvas · Not connected'),
+      label: () => (auth.tokenExpired ? 'Canvas · Token expired' : 'Canvas'),
       isOnline: () => Boolean(auth.authenticated),
       title: 'Canvas LMS status — click to connect or open',
       onClick: () => (auth.authenticated ? api.views.show('canvas') : openConnect()),
@@ -626,6 +634,7 @@
     });
 
     api.on('auth-changed', (next) => {
+      tabsByCourse.clear();
       auth = next || { authenticated: false, tokenExpired: false, baseUrl: '', userInfo: null };
       updateWebLink();
       api.status.refresh();
@@ -634,6 +643,7 @@
     });
     api.on('coursework-updated', (next) => {
       if (next && typeof next === 'object') {
+        tabsByCourse.clear();
         cache = { ...cache, ...next };
         todoSync?.reconcile?.(cache);
         api.render();

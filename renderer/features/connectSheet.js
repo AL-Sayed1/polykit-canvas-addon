@@ -10,11 +10,24 @@
       ? `<div class="canvas-inline-alert is-warn">Your Canvas access token expired or was revoked. Generate a new token and reconnect below. Your offline files are kept safe.</div>`
       : '';
 
+    const connected = Boolean(auth?.authenticated);
+    const user = auth?.userInfo || {};
+    const details = connected
+      ? `<dl class="canvas-account">
+          <dt>Signed in as</dt><dd>${esc(user.name || user.short_name || 'Canvas user')}${user.login_id ? ` (${esc(user.login_id)})` : ''}</dd>
+          <dt>Site</dt><dd>${esc(auth.baseUrl)}</dd>
+          <dt>Access token</dt><dd>Saved, encrypted, on this computer</dd>
+        </dl>`
+      : '';
+
     const sheetPromise = api.ui.sheet({
-      title: 'Connect Canvas LMS',
-      text: 'Enter your Canvas site address and paste a personal access token.',
+      title: connected ? 'Canvas account' : 'Connect Canvas LMS',
+      text: connected
+        ? 'Paste a new token to replace the saved one. You stay signed in while you do.'
+        : 'Enter your Canvas site address and paste a personal access token.',
       html: `
         ${expiredNote}
+        ${details}
         <form class="canvas-login-form" id="pk-canvas-login-form">
           <label class="canvas-field">
             <span class="field-label">Canvas Site URL</span>
@@ -22,10 +35,10 @@
           </label>
           <label class="canvas-field">
             <div class="canvas-field-head">
-              <span class="field-label">Access Token</span>
+              <span class="field-label">${connected ? 'New access token' : 'Access Token'}</span>
               <button type="button" class="btn btn-ghost btn-xs" id="pk-canvas-toggle-token">Show</button>
             </div>
-            <input class="input" id="pk-canvas-token-input" name="token" type="password" placeholder="Paste your Canvas access token" autocomplete="off" required />
+            <input class="input" id="pk-canvas-token-input" name="token" type="password" placeholder="${connected ? 'Leave blank to keep the saved token' : 'Paste your Canvas access token'}" autocomplete="off"${connected ? '' : ' required'} />
             <p class="canvas-field-hint">
               In Canvas, open <strong>Account → Settings → Approved Integrations → + New Access Token</strong>, set <strong>Purpose</strong> to <code>PolyKit</code>, fill in the required <strong>Expiration date *</strong> and <strong>Expiration time *</strong> (max 120 days), and paste the generated token here.
             </p>
@@ -37,7 +50,7 @@
       buttons: [
         { label: 'Cancel', value: null },
         {
-          label: 'Connect Canvas',
+          label: connected ? 'Save changes' : 'Connect Canvas',
           primary: true,
           value: async () => {
             const form = pkRoot.document?.getElementById('pk-canvas-login-form');
@@ -51,7 +64,7 @@
               api.toast(res?.message || 'Could not connect to Canvas.');
               return undefined;
             }
-            api.toast('Connected to Canvas.');
+            api.toast(connected ? 'Canvas account updated.' : 'Connected to Canvas.');
             await onConnected?.(res);
             return true;
           },

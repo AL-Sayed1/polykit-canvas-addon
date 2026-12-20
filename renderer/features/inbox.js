@@ -13,7 +13,7 @@
       container.innerHTML = `<div class="canvas-stack">
         <div class="canvas-section-head">
           <strong>Inbox (${shown.length})</strong>
-          <label><input type="checkbox" id="canvas-inbox-unread"${unreadOnly ? ' checked' : ''} /> Unread only</label>
+          <label class="canvas-check"><input type="checkbox" id="canvas-inbox-unread"${unreadOnly ? ' checked' : ''} /> Unread only</label>
         </div>
         ${shown.length ? shown.map((c) => `<div class="canvas-row">
           <div>

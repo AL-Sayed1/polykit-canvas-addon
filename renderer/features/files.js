@@ -11,7 +11,13 @@
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  function render({ container, courseId, courseCode, courseTitle, folders = [], files = [], error = '', vaultEntry = null, vaultFiles = [], onVaultChanged, api }) {
+  /** "DOCX" rather than the long content type Canvas sends. */
+  function fileKind(f) {
+    const ext = /\.([a-z0-9]{1,8})$/i.exec(String(f.display_name || f.filename || ''));
+    return ext ? ext[1].toUpperCase() : String(f['content-type'] || 'File');
+  }
+
+  function render({ container, courseId, courseCode, courseTitle, folders = [], files = [], error = '', vaultEntry = null, vaultFiles = [], api }) {
     if (error) {
       container.innerHTML = `<div class="canvas-inline-alert">${esc(error)}</div>`;
       return;
@@ -35,7 +41,7 @@
             ${syncedCount ? `<span class="pill pill-submitted mono">${syncedCount} offline</span>` : ''}
           </div>
           <div class="wrap-flex" style="gap:6px;">
-            <button type="button" class="btn ${syncedCount ? 'btn-sm' : 'btn-primary btn-sm'}" id="canvas-keep-offline">${syncedCount ? 'Sync Offline Files' : 'Keep Course Offline'}</button>
+            <button type="button" class="btn ${syncedCount ? 'btn-sm' : 'btn-primary btn-sm'}" id="canvas-keep-offline" data-offline-sync="canvas:${esc(courseId)}">${syncedCount ? 'Sync Offline Files' : 'Keep Course Offline'}</button>
           </div>
         </div>
         <div class="canvas-files-grid">
@@ -53,7 +59,7 @@
                     <span style="font-weight:600;">${f.locked_for_user ? '&#128274; ' : ''}${esc(f.display_name || f.filename)}</span>
                     ${localPath ? '<span class="pill pill-submitted" style="font-size:10px;padding:1px 6px;">Offline</span>' : ''}
                   </div>
-                  <div class="canvas-course-meta mono">${esc(f['content-type'] || '')} ${fmtSize(f.size) ? `· ${fmtSize(f.size)}` : ''}</div>
+                  <div class="canvas-course-meta mono">${esc(fileKind(f))} ${fmtSize(f.size) ? `· ${fmtSize(f.size)}` : ''}</div>
                 </div>
                 <div class="wrap-flex" style="gap:6px;flex-shrink:0;">
                   ${localPath ? `<button type="button" class="btn btn-primary btn-sm" data-file-local="${esc(localPath)}">Open Offline</button>` : ''}
@@ -71,12 +77,10 @@
       container.querySelector('#canvas-keep-offline')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;
-        btn.textContent = 'Syncing…';
-        const res = await pkRoot.polykit?.vault?.syncCourse?.(`canvas:${courseId}`, courseCode, true, courseTitle, 'canvas');
+        // PolyKit shows the progress on the button; vault.onUpdated draws the page again when it is done.
+        const res = await pkRoot.polykit.vault.syncCourse(`canvas:${courseId}`, courseCode, true, courseTitle, 'canvas');
         btn.disabled = false;
-        btn.textContent = res?.success ? '✓ Kept Offline' : 'Keep Course Offline';
         api.toast(res?.success ? `Synced ${res.indexedFiles || 0} file(s) offline.` : (res?.message || 'Offline sync failed.'));
-        if (res?.success) onVaultChanged?.(res.status);
       });
       container.querySelectorAll('[data-file-local]').forEach((btn) => {
         btn.addEventListener('click', () => {

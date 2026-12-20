@@ -80,6 +80,7 @@
   border: 1px solid var(--border-hairline);
   background: var(--bg-card);
   box-shadow: var(--shadow-card);
+  cursor: pointer;
   transition: transform 0.14s ease, border-color 0.14s ease;
 }
 #view-canvas .canvas-course-card:hover {
@@ -110,13 +111,17 @@
   flex: 1;
 }
 #view-canvas .canvas-course-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
   font-family: var(--font-display);
   font-weight: 700;
   font-size: 15px;
   color: var(--text-primary);
   cursor: pointer;
 }
-#view-canvas .canvas-course-title:hover { color: var(--accent); }
+#view-canvas .canvas-course-card:hover .canvas-course-title { color: var(--accent); }
 #view-canvas .canvas-course-meta { font-size: 12px; color: var(--text-secondary); }
 #view-canvas .canvas-course-quick {
   display: flex;
@@ -279,6 +284,7 @@
 }
 #view-canvas .canvas-row:hover { background: var(--bg-hover); }
 #view-canvas .canvas-stack { display: flex; flex-direction: column; gap: 10px; }
+#view-canvas .canvas-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; }
 
 /* Token Connect Form (inside PolyKitSheet modal) */
 .canvas-login-form { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
@@ -287,6 +293,24 @@
 .canvas-field-hint { margin: 2px 0 0; font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
 .canvas-field-actions { display: flex; gap: 8px; margin-top: 4px; }
 .canvas-inline-alert { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg-hover); font-size: 12.5px; }
+
+/* Connection details (inside PolyKitSheet modal) */
+.canvas-account { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 4px 0 0; padding: 10px 12px; border: 1px solid var(--border-hairline); border-radius: 10px; font-size: 13px; }
+.canvas-account dt { color: var(--text-secondary); }
+.canvas-account dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Quiz importer (inside PolyKitSheet modal, so not scoped to #view-canvas) */
+.canvas-qi-list { display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
+.canvas-qi-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--border-hairline); border-radius: 10px; cursor: pointer; font-size: 13px; }
+.canvas-qi-row:hover { background: var(--bg-hover); }
+.canvas-qi-row:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.canvas-qi-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.canvas-qi-sub { display: block; font-size: 12px; color: var(--text-secondary); }
+.canvas-qi-note { margin: 0; font-size: 12.5px; color: var(--text-secondary); }
+.canvas-qi-note.is-error { color: var(--red-fg, var(--red)); }
+.canvas-qi-options { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.canvas-qi-options label { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; cursor: pointer; }
+.canvas-qi-options input { margin-top: 3px; flex-shrink: 0; }
 
 /* Study Hub addon question types (strictly .canvas-cat-* prefixed) */
 .canvas-cat-widget { display: flex; flex-direction: column; gap: 10px; }
@@ -306,6 +330,7 @@
 #view-canvas .canvas-back-dash:hover { color: var(--text-primary); }
 #view-canvas .canvas-planner-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 #view-canvas .canvas-planner-form input[name="title"] { flex: 1; min-width: 180px; }
+#view-canvas .canvas-planner-form { align-items: stretch; }
 
 /* Settings -> Addons: Canvas To-Do & Tasks Sync card (strictly .canvas-sync-* prefixed) */
 .canvas-sync-settings { display: flex; flex-direction: column; gap: 12px; }
