@@ -266,14 +266,14 @@
       label: 'Canvas LMS',
       description: 'Connect any Canvas LMS site using a personal access token.',
       isConnected: () => Boolean(auth.authenticated),
-      statusLabel: () => (auth.tokenExpired ? 'Token Expired' : auth.authenticated ? 'Connected' : 'Disconnected'),
+      statusLabel: () => (auth.tokenExpired ? 'Token expired' : auth.authenticated ? 'Connected' : 'Not connected'),
       openConnect,
       signOut: async () => { await api.invoke('logout'); },
     });
 
     api.status.add({
       id: 'canvas',
-      label: (online) => (auth.tokenExpired ? 'Canvas Expired' : online ? 'Canvas Live' : 'Canvas Offline'),
+      label: (online) => (auth.tokenExpired ? 'Canvas · Token expired' : online ? 'Canvas · Connected' : 'Canvas · Not connected'),
       isOnline: () => Boolean(auth.authenticated),
       title: 'Canvas LMS status — click to connect or open',
       onClick: () => (auth.authenticated ? api.views.show('canvas') : openConnect()),
