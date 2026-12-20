@@ -1,0 +1,66 @@
+{
+  "id": "canvas",
+  "name": "Canvas LMS",
+  "version": "1.0.0",
+  "description": "Connect any Canvas LMS site with a Canvas-native layout: course cards, modules, guarded submissions, What-If grades, offline files, Study Hub quiz import (Classic + New Quizzes), and read-only AI tools.",
+  "author": "AL-Sayed1",
+  "homepage": "https://github.com/AL-Sayed1/polykit-canvas-addon",
+  "logo": "logo.png",
+  "polykit": ">=4.0.0",
+  "main": "main/index.js",
+  "mcp": "mcp/index.js",
+  "renderer": {
+    "scripts": [
+      "renderer/questionTypes/categorization.js",
+      "renderer/features/connectSheet.js",
+      "renderer/features/dashboard.js",
+      "renderer/features/courseRail.js",
+      "renderer/features/modules.js",
+      "renderer/features/assignments.js",
+      "renderer/features/quizzes.js",
+      "renderer/features/quizImportModal.js",
+      "renderer/features/grades.js",
+      "renderer/features/discussions.js",
+      "renderer/features/files.js",
+      "renderer/features/pages.js",
+      "renderer/features/people.js",
+      "renderer/features/inbox.js",
+      "renderer/main.js"
+    ],
+    "styles": [
+      "renderer/styles/canvas-hub.css"
+    ]
+  },
+  "notifications": [
+    {
+      "id": "assignments",
+      "label": "Canvas assignments",
+      "description": "Notify before Canvas assignment deadlines.",
+      "default": false
+    },
+    {
+      "id": "quizzes",
+      "label": "Canvas quizzes",
+      "description": "Notify before Canvas quizzes close.",
+      "default": false
+    },
+    {
+      "id": "announcements",
+      "label": "Canvas announcements",
+      "description": "Notify when a new Canvas announcement is posted.",
+      "default": false
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "open-hub",
+      "label": "Open Canvas",
+      "description": "Switch to the Canvas workspace.",
+      "keys": {
+        "win": "Mod+Shift+C",
+        "mac": "Mod+Shift+C"
+      },
+      "view": "canvas"
+    }
+  ]
+}

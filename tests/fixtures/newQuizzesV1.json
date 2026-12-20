@@ -1,0 +1,101 @@
+[
+  {
+    "id": "stim-1",
+    "position": 1,
+    "entry_type": "Stimulus",
+    "points_possible": 0,
+    "entry": {
+      "type": "stimulus",
+      "title": "API Rate Limits Overview",
+      "body": "<p>Canvas enforces a leaky-bucket API rate limit of <strong>700 points</strong> per user token. Clients should monitor the <code>X-Rate-Limit-Remaining</code> header.</p>"
+    }
+  },
+  {
+    "id": "nq-order-1",
+    "position": 2,
+    "entry_type": "Item",
+    "points_possible": 2,
+    "stimulus_quiz_entry_id": "stim-1",
+    "entry": {
+      "interaction_type_slug": "ordering",
+      "title": "File upload order",
+      "item_body": "<p>Order the three steps of a Canvas assignment file upload.</p>",
+      "interaction_data": {
+        "choices": {
+          "a": { "item_body": "POST upload slot metadata" },
+          "b": { "item_body": "POST multipart file bytes to upload_url" },
+          "c": { "item_body": "POST submission with returned file_ids" }
+        }
+      },
+      "scoring_data": {
+        "value": ["a", "b", "c"]
+      }
+    }
+  },
+  {
+    "id": "nq-hotspot-1",
+    "position": 3,
+    "entry_type": "Item",
+    "points_possible": 1,
+    "entry": {
+      "interaction_type_slug": "hot-spot",
+      "title": "Click the header region",
+      "item_body": "<p>Click inside the target region representing the Authorization header.</p>",
+      "interaction_data": {
+        "image_url": "https://canvas.example.edu/images/http-header.png"
+      },
+      "scoring_data": {
+        "value": [
+          { "id": "r1", "type": "rectangle", "coordinates": { "x": 0.2, "y": 0.2, "w": 0.4, "h": 0.3 } }
+        ]
+      }
+    }
+  },
+  {
+    "id": "nq-cat-1",
+    "position": 4,
+    "entry_type": "Item",
+    "points_possible": 3,
+    "entry": {
+      "interaction_type_slug": "categorization",
+      "title": "Group HTTP methods",
+      "item_body": "<p>Sort each endpoint operation into the right HTTP method category.</p>",
+      "interaction_data": {
+        "categories": {
+          "cat-get": { "item_body": "GET (Read)" },
+          "cat-post": { "item_body": "POST (Create)" }
+        },
+        "distractors": {
+          "d1": { "item_body": "List courses" },
+          "d2": { "item_body": "Read module items" },
+          "d3": { "item_body": "Submit assignment" },
+          "d4": { "item_body": "Drop database" }
+        }
+      },
+      "scoring_data": {
+        "value": [
+          { "id": "cat-get", "scoring_data": { "value": ["d1", "d2"] } },
+          { "id": "cat-post", "scoring_data": { "value": ["d3"] } }
+        ]
+      }
+    }
+  },
+  {
+    "id": "nq-choice-1",
+    "position": 5,
+    "entry_type": "Item",
+    "points_possible": 1,
+    "stimulus_quiz_entry_id": "stim-1",
+    "entry": {
+      "interaction_type_slug": "choice",
+      "item_body": "<p>Which header indicates remaining rate limit capacity?</p>",
+      "interaction_data": {
+        "choices": [
+          { "id": "c1", "item_body": "X-Rate-Limit-Remaining" },
+          { "id": "c2", "item_body": "X-Powered-By" }
+        ]
+      },
+      "scoring_data": { "value": "c1" }
+    }
+  }
+]
