@@ -11,6 +11,7 @@ const { registerCoursesIpc } = require('./ipc/courses');
 const { registerAssignmentsIpc } = require('./ipc/assignments');
 const { registerQuizzesIpc } = require('./ipc/quizzes');
 const { registerSocialIpc } = require('./ipc/social');
+const { registerPlannerIpc } = require('./ipc/planner');
 
 function createAddonStateStore(api) {
   return {
@@ -68,8 +69,8 @@ function activate(api) {
     matchesUrl: (url) => matchesCanvasFileUrl(url, client.baseUrl),
     normalizeUrl: normalizeCanvasFileUrl,
     allowedOrigin: () => client.baseUrl,
-    listCourses: async () => client.getCourses(),
-    listCourseFiles: async (courseId) => client.listCourseFilesForVault(courseId),
+    listCourses: async (forceRefresh = false) => client.getCourses(Boolean(forceRefresh)),
+    listCourseFiles: async (courseId, forceRefresh = false) => client.listCourseFilesForVault(courseId, Boolean(forceRefresh)),
     buildDownloadRequest: (fileRef) => client.buildDownloadRequest(fileRef),
     fetchDataUrl: (url) => client.fetchInlineImageDataUrl(url),
   });
@@ -81,6 +82,7 @@ function activate(api) {
       'https://www.youtube-nocookie.com/embed/*',
       'https://www.youtube.com/embed/*',
     ],
+    isActive: () => client.isAuthenticated,
     setHeaders: () => (client.baseUrl ? { Referer: `${client.baseUrl}/` } : {}),
   });
 
@@ -155,6 +157,7 @@ function activate(api) {
   registerAssignmentsIpc({ api, client });
   registerQuizzesIpc({ api, client, webReview });
   registerSocialIpc({ api, client });
+  registerPlannerIpc({ api, client });
 }
 
 function deactivate() {

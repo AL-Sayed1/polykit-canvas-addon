@@ -9,7 +9,19 @@
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   };
 
-  function render({ container, cache, openCourse, openQuizImport, openInbox }) {
+  const COURSE_COLORS = [
+    'var(--course-c0, #e09132)', 'var(--course-c1, #58b2ba)', 'var(--course-c2, #6f9ceb)',
+    'var(--course-c3, #9c88ff)', 'var(--course-c4, #e17055)', 'var(--course-c5, #47b881)',
+    'var(--course-c6, #d978a6)', 'var(--course-c7, #c2a04f)',
+  ];
+  const colorFor = (code) => {
+    const s = String(code || 'course');
+    let h = 0;
+    for (let i = 0; i < s.length; i += 1) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return COURSE_COLORS[h % COURSE_COLORS.length];
+  };
+
+  function render({ container, cache, vaultCourses = {}, openCourse, openQuizImport, openInbox }) {
     const courses = cache.courses || [];
     const upcoming = (cache.assignments || [])
       .filter((a) => a.status === 'pending' || a.status === 'overdue')
@@ -21,10 +33,15 @@
     const cardsHtml = courses.length
       ? `<div class="canvas-card-grid">${courses.map((c) => {
           const score = c.currentGrade || (c.currentScore !== null && c.currentScore !== undefined ? `${c.currentScore}%` : '');
-          return `<article class="canvas-course-card" data-cid="${esc(c.id)}">
+          const accent = colorFor(c.code || c.id);
+          const vaultEntry = vaultCourses[`canvas:${c.id}`];
+          return `<article class="canvas-course-card" data-cid="${esc(c.id)}" style="--course-color:${accent};">
             <div class="canvas-course-banner">
               <span class="canvas-course-code mono">${esc(c.code)}</span>
-              ${score ? `<span class="pill pill-accent mono">${esc(score)}</span>` : ''}
+              <div class="wrap-flex" style="gap:4px;">
+                ${vaultEntry?.fileCount ? `<span class="pill pill-submitted mono">Offline</span>` : ''}
+                ${score ? `<span class="pill pill-accent mono">${esc(score)}</span>` : ''}
+              </div>
             </div>
             <div class="canvas-course-body">
               <div class="canvas-course-title" data-open-course="${esc(c.id)}" data-open-tab="modules">${esc(c.title)}</div>

@@ -301,6 +301,67 @@ class CanvasClient {
     const end = new Date(Date.now() + 60 * 86400000).toISOString();
     return this.fetchAllPages(`/api/v1/planner/items?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`);
   }
+  getPlannerNotes() {
+    return this.fetchAllPages('/api/v1/planner_notes');
+  }
+  createPlannerNote({ title, details = '', todo_date = '', course_id = null } = {}) {
+    const body = { title: String(title || '').trim(), details: String(details || '').trim() };
+    if (!body.title) throw createCanvasError('Planner note title is required.');
+    if (todo_date) body.todo_date = todo_date;
+    if (course_id) body.course_id = course_id;
+    return this.request('/api/v1/planner_notes', { method: 'POST', body }).then((r) => r.json);
+  }
+  updatePlannerNote(id, patch = {}) {
+    const noteId = encodeURIComponent(String(id || '').trim());
+    if (!noteId) throw createCanvasError('Planner note id is required.');
+    const body = {};
+    if (patch.title !== undefined) body.title = String(patch.title || '').trim();
+    if (patch.details !== undefined) body.details = String(patch.details || '').trim();
+    if (patch.todo_date !== undefined) body.todo_date = patch.todo_date || null;
+    if (patch.course_id !== undefined) body.course_id = patch.course_id || null;
+    return this.request(`/api/v1/planner_notes/${noteId}`, { method: 'PUT', body }).then((r) => r.json);
+  }
+  deletePlannerNote(id) {
+    const noteId = encodeURIComponent(String(id || '').trim());
+    if (!noteId) throw createCanvasError('Planner note id is required.');
+    return this.request(`/api/v1/planner_notes/${noteId}`, { method: 'DELETE' }).then((r) => r.json);
+  }
+  async setPlannerNoteComplete(noteId, markedComplete) {
+    const numId = Number(noteId);
+    if (!Number.isFinite(numId) || numId <= 0) throw createCanvasError('Valid planner note id is required.');
+    const complete = Boolean(markedComplete);
+    const overrides = await this.fetchAllPages('/api/v1/planner/overrides').catch(() => []);
+    const existing = (Array.isArray(overrides) ? overrides : []).find(
+      (o) => o?.plannable_type === 'planner_note' && Number(o?.plannable_id) === numId
+    );
+    if (existing?.id) {
+      return this.request(`/api/v1/planner/overrides/${encodeURIComponent(existing.id)}`, {
+        method: 'PUT',
+        body: { marked_complete: complete },
+      }).then((r) => r.json);
+    }
+    return this.request('/api/v1/planner/overrides', {
+      method: 'POST',
+      body: { plannable_type: 'planner_note', plannable_id: numId, marked_complete: complete },
+    }).then((r) => r.json);
+  }
+  dismissTodo(ignoreUrl) {
+    const raw = String(ignoreUrl || '').trim();
+    if (!raw || !this.baseUrl) throw createCanvasError('Invalid Canvas To-Do dismiss URL.');
+    let parsed;
+    let base;
+    try {
+      base = new URL(this.baseUrl);
+      parsed = new URL(raw, base);
+    } catch {
+      throw createCanvasError('Invalid Canvas To-Do dismiss URL.');
+    }
+    // Strictly same-origin and scoped to the user's self To-Do ignore endpoint (never mutates coursework).
+    if (parsed.origin !== base.origin || !parsed.pathname.startsWith('/api/v1/users/self/todo')) {
+      throw createCanvasError('Refusing to dismiss a To-Do URL outside Canvas self/todo.');
+    }
+    return this.request(`${parsed.pathname}${parsed.search}`, { method: 'DELETE' }).then((r) => r.json);
+  }
   getCalendarEvents() {
     const start = new Date(Date.now() - 14 * 86400000).toISOString();
     const end = new Date(Date.now() + 90 * 86400000).toISOString();
@@ -374,22 +435,61 @@ class CanvasClient {
       this.getFiles(rawId).catch(() => []),
     ]);
     const folderName = new Map((folders || []).map((f) => [String(f.id), f.full_name || f.name || 'Course Files']));
-    const byFolder = new Map();
-    for (const f of files || []) {
-      if (!f.url || f.locked_for_user || f.hidden_for_user) continue;
-      const section = folderName.get(String(f.folder_id)) || 'Course Files';
-      if (!byFolder.has(section)) byFolder.set(section, []);
-      byFolder.get(section).push({
-        filename: f.filename || f.display_name || `file-${f.id}`,
-        fileurl: normalizeCanvasFileUrl(f.url) || f.url,
+    const bySection = new Map();
+    const seenIds = new Set();
+    const seenUrls = new Set();
+
+    const addFile = (section, f) => {
+      if (!f || !f.url || f.locked_for_user || f.hidden_for_user) return;
+      const fid = f.id !== undefined && f.id !== null ? String(f.id) : '';
+      const cleanUrl = normalizeCanvasFileUrl(f.url) || f.url;
+      if (fid && seenIds.has(fid)) return;
+      if (cleanUrl && seenUrls.has(cleanUrl)) return;
+      if (fid) seenIds.add(fid);
+      if (cleanUrl) seenUrls.add(cleanUrl);
+      const secName = section || 'Course Files';
+      if (!bySection.has(secName)) bySection.set(secName, []);
+      bySection.get(secName).push({
+        id: fid,
+        filename: f.filename || f.display_name || `file-${fid || 'item'}`,
+        fileurl: cleanUrl,
         filesize: Number(f.size || 0),
         timemodified: f.updated_at ? Math.floor(Date.parse(f.updated_at) / 1000) : 0,
         mimetype: f['content-type'] || '',
       });
+    };
+
+    for (const f of files || []) {
+      addFile(folderName.get(String(f.folder_id)) || 'Course Files', f);
     }
-    return [...byFolder.entries()].map(([name, modFiles]) => ({
+
+    // Fallback/augment: Module File items (works even when instructors hide the Files tab -> 403).
+    const modules = await this.getModules(rawId).catch(() => []);
+    for (const mod of modules || []) {
+      const secName = mod.name || 'Modules';
+      for (const item of mod.items || []) {
+        if (item.type !== 'File' || !item.content_id) continue;
+        if (seenIds.has(String(item.content_id))) continue;
+        try {
+          const r = await this.request(`/api/v1/files/${item.content_id}`);
+          if (r?.json) addFile(secName, r.json);
+        } catch {
+          // skip inaccessible/locked module file
+        }
+      }
+    }
+
+    // Fallback/augment: Assignment attachments[].
+    const assignments = await this.getAssignments(rawId).catch(() => []);
+    for (const a of assignments || []) {
+      for (const att of Array.isArray(a.attachments) ? a.attachments : []) {
+        addFile('Assignments', att);
+      }
+    }
+
+    return [...bySection.entries()].map(([name, modFiles]) => ({
       name,
-      modules: [{ name, files: modFiles }],
+      modules: [{ name, modname: 'resource', files: modFiles }],
     }));
   }
 

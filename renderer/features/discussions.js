@@ -34,7 +34,7 @@
 
     const drawThread = (t, entries) => {
       container.innerHTML = `<div class="card canvas-stack">
-        <div class="canvas-topbar" style="padding:8px 10px;">
+        <div class="canvas-section-head">
           <button type="button" class="btn btn-sm" id="canvas-disc-back">&larr; Back</button>
           <strong>${esc(t.title)}</strong>
         </div>

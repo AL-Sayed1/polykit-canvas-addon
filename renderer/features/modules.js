@@ -50,7 +50,7 @@
       return `<details class="canvas-module-card" open>
         <summary>
           <span>${locked ? '&#128274; ' : ''}${esc(mod.name)}</span>
-          <span class="pill pill-neutral mono">${(mod.items || []).length} items</span>
+          <span class="pill pill-neutral mono">${(mod.items || []).length} ${(mod.items || []).length === 1 ? 'item' : 'items'}</span>
         </summary>
         ${prereqNote}${lockNote}
         <div class="canvas-module-items">${itemsHtml || '<div class="canvas-mod-row"><span class="pk-muted-text">Empty module</span></div>'}</div>

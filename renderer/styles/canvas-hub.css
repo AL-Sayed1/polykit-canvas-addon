@@ -1,114 +1,124 @@
-/* Canvas LMS Addon — Canvas-native layout styled strictly with PolyKit Warm Studio tokens. */
-.canvas-shell {
+/* Canvas LMS Addon — Cohesive PolyKit Warm Studio styling (strictly scoped). */
+#view-canvas {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  gap: 12px;
+  overflow: hidden;
 }
 
-.canvas-topbar {
+#view-canvas .canvas-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#view-canvas .canvas-subbar .segmented {
+  flex-wrap: wrap;
+}
+
+#view-canvas .canvas-course-picker {
+  width: auto;
+  min-width: 170px;
+  max-width: 240px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+
+#view-canvas .canvas-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 26px 28px;
+}
+
+/* Course mode fills edge-to-edge so core .split-view / .split-list sits flush under .hub-subbar. */
+#view-canvas .canvas-body:has(> .canvas-split-view) {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+#view-canvas .canvas-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 10px 14px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--radius-lg, 12px);
-}
-
-.canvas-mode-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.canvas-mode-btn {
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-secondary);
-  padding: 6px 12px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.canvas-mode-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-.canvas-mode-btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-
-.canvas-topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.canvas-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
+  padding-bottom: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 /* Global Dashboard: color-coded Course Cards + Coming Up rail */
-.canvas-dash-grid {
+#view-canvas .canvas-dash-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 16px;
+  gap: 18px;
   align-items: start;
+  max-width: 1440px;
+  margin: 0 auto;
 }
 @media (max-width: 960px) {
-  .canvas-dash-grid { grid-template-columns: 1fr; }
+  #view-canvas .canvas-dash-grid { grid-template-columns: 1fr; }
 }
 
-.canvas-card-grid {
+#view-canvas .canvas-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
   gap: 14px;
 }
 
-.canvas-course-card {
+#view-canvas .canvas-course-card {
   display: flex;
   flex-direction: column;
   overflow: hidden;
   border-radius: 12px;
   border: 1px solid var(--border-hairline);
   background: var(--bg-card);
+  box-shadow: var(--shadow-card);
   transition: transform 0.14s ease, border-color 0.14s ease;
 }
-.canvas-course-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+#view-canvas .canvas-course-card:hover {
+  border-color: var(--course-color, var(--accent));
+  transform: translateY(-1px);
+}
 
-.canvas-course-banner {
+#view-canvas .canvas-course-banner {
   height: 76px;
-  padding: 12px;
+  padding: 12px 14px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--course-color, var(--accent)) 14%, var(--bg-card-subtle));
+  border-top: 3px solid var(--course-color, var(--accent));
   border-bottom: 1px solid var(--border-hairline);
 }
-.canvas-course-code {
+#view-canvas .canvas-course-code {
   font-size: 11px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--course-color, var(--accent));
 }
-.canvas-course-body {
-  padding: 12px 14px 10px;
+#view-canvas .canvas-course-body {
+  padding: 13px 14px 10px;
   display: flex;
   flex-direction: column;
   gap: 4px;
   flex: 1;
 }
-.canvas-course-title {
+#view-canvas .canvas-course-title {
+  font-family: var(--font-display);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 15px;
   color: var(--text-primary);
   cursor: pointer;
 }
-.canvas-course-meta { font-size: 12px; color: var(--text-secondary); }
-.canvas-course-quick {
+#view-canvas .canvas-course-title:hover { color: var(--accent); }
+#view-canvas .canvas-course-meta { font-size: 12px; color: var(--text-secondary); }
+#view-canvas .canvas-course-quick {
   display: flex;
   gap: 4px;
   padding: 8px 10px;
@@ -116,81 +126,100 @@
   flex-wrap: wrap;
 }
 
-.canvas-rail-stack { display: flex; flex-direction: column; gap: 12px; }
-.canvas-side-card {
-  padding: 14px;
+#view-canvas .canvas-rail-stack { display: flex; flex-direction: column; gap: 14px; }
+#view-canvas .canvas-side-card {
+  padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--border-hairline);
   background: var(--bg-card);
+  box-shadow: var(--shadow-card);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-/* Course Workspace: Canvas-native Left Course Navigation Rail */
-.canvas-course-layout {
-  display: grid;
-  grid-template-columns: 190px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
+/* Course Workspace: native PolyKit split-view + header */
+#view-canvas .canvas-split-view {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
 }
-@media (max-width: 780px) {
-  .canvas-course-layout { grid-template-columns: 1fr; }
+#view-canvas .canvas-rail-pane {
+  padding: 10px 8px;
+}
+#view-canvas .canvas-course-detail {
+  padding: 22px 28px;
+}
+#view-canvas .canvas-ws-header {
+  align-items: center;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  margin-bottom: 16px;
+}
+#view-canvas .canvas-ws-title {
+  margin: 6px 0 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--text-primary);
 }
 
-.canvas-course-nav {
+#view-canvas .canvas-course-nav {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px;
-  border-radius: 12px;
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-card);
-  position: sticky;
-  top: 0;
 }
-.canvas-cnav-btn {
+#view-canvas .canvas-cnav-btn {
   text-align: left;
   border: 0;
   border-left: 3px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  padding: 7px 10px;
-  border-radius: 6px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-family: inherit;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
 }
-.canvas-cnav-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-.canvas-cnav-btn.active { border-left-color: var(--accent); background: var(--accent-soft); color: var(--text-primary); font-weight: 600; }
+#view-canvas .canvas-cnav-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+#view-canvas .canvas-cnav-btn.active {
+  border-left-color: var(--accent);
+  background: var(--bg-active-row);
+  color: var(--text-primary);
+  font-weight: 600;
+}
 
-.canvas-course-main {
+#view-canvas .canvas-course-main {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+  max-width: 1120px;
 }
 
 /* Modules Accordion */
-.canvas-module-card {
+#view-canvas .canvas-module-card {
   border: 1px solid var(--border-hairline);
   border-radius: 12px;
   background: var(--bg-card);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
 }
-.canvas-module-card > summary {
+#view-canvas .canvas-module-card > summary {
   list-style: none;
-  padding: 12px 14px;
+  padding: 12px 15px;
   cursor: pointer;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
   font-weight: 700;
-  background: var(--bg-subtle, var(--bg-card));
+  background: var(--bg-card-subtle);
 }
-.canvas-module-items { border-top: 1px solid var(--border-hairline); }
-.canvas-mod-row {
+#view-canvas .canvas-module-card > summary:hover { background: var(--bg-hover); }
+#view-canvas .canvas-module-items { border-top: 1px solid var(--border-hairline); }
+#view-canvas .canvas-mod-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -198,23 +227,23 @@
   padding: 10px 14px;
   border-bottom: 1px solid var(--border-hairline);
 }
-.canvas-mod-row:last-child { border-bottom: 0; }
-.canvas-mod-row.is-subheader { background: var(--bg-hover); font-weight: 700; font-size: 12.5px; color: var(--text-secondary); }
-.canvas-mod-indent-1 { padding-left: 30px; }
-.canvas-mod-indent-2 { padding-left: 46px; }
-.canvas-mod-indent-3 { padding-left: 62px; }
-.canvas-mod-title { font-weight: 600; color: var(--text-primary); cursor: pointer; }
-.canvas-mod-title:hover { color: var(--accent); }
+#view-canvas .canvas-mod-row:last-child { border-bottom: 0; }
+#view-canvas .canvas-mod-row.is-subheader { background: var(--bg-hover); font-weight: 700; font-size: 12.5px; color: var(--text-secondary); }
+#view-canvas .canvas-mod-indent-1 { padding-left: 30px; }
+#view-canvas .canvas-mod-indent-2 { padding-left: 46px; }
+#view-canvas .canvas-mod-indent-3 { padding-left: 62px; }
+#view-canvas .canvas-mod-title { font-weight: 600; color: var(--text-primary); cursor: pointer; }
+#view-canvas .canvas-mod-title:hover { color: var(--accent); }
 
 /* Rich HTML Reader */
-.canvas-rich-html { line-height: 1.6; color: var(--text-primary); overflow-wrap: anywhere; }
-.canvas-table-scroll { overflow-x: auto; margin: 12px 0; border: 1px solid var(--border-hairline); border-radius: 8px; }
-.canvas-rich-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.canvas-rich-table th, .canvas-rich-table td { border: 1px solid var(--border-hairline); padding: 7px 10px; text-align: left; }
-.canvas-rich-table th { background: var(--bg-hover); font-weight: 700; }
-.canvas-rich-html pre { overflow-x: auto; padding: 10px 12px; border-radius: 8px; background: var(--bg-hover); font-family: var(--font-mono); font-size: 12.5px; }
-.canvas-rich-html img { max-width: 100%; height: auto; border-radius: 8px; }
-.canvas-embed-card {
+#view-canvas .canvas-rich-html { line-height: 1.6; color: var(--text-primary); overflow-wrap: anywhere; }
+#view-canvas .canvas-table-scroll { overflow-x: auto; margin: 12px 0; border: 1px solid var(--border-hairline); border-radius: 8px; }
+#view-canvas .canvas-rich-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+#view-canvas .canvas-rich-table th, #view-canvas .canvas-rich-table td { border: 1px solid var(--border-hairline); padding: 7px 10px; text-align: left; }
+#view-canvas .canvas-rich-table th { background: var(--bg-hover); font-weight: 700; }
+#view-canvas .canvas-rich-html pre { overflow-x: auto; padding: 10px 12px; border-radius: 8px; background: var(--bg-hover); font-family: var(--font-mono); font-size: 12.5px; }
+#view-canvas .canvas-rich-html img { max-width: 100%; height: auto; border-radius: 8px; }
+#view-canvas .canvas-embed-card {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -224,20 +253,20 @@
   border: 1px dashed var(--border-strong);
   background: var(--bg-hover);
 }
-.canvas-embed-meta { font-size: 11px; color: var(--text-tertiary); }
-.canvas-stimulus {
+#view-canvas .canvas-embed-meta { font-size: 11px; color: var(--text-tertiary); }
+#view-canvas .canvas-stimulus {
   margin-bottom: 12px;
   padding: 10px 12px;
   border-radius: 10px;
   border: 1px solid var(--border-hairline);
   background: var(--bg-hover);
 }
-.canvas-stimulus summary { cursor: pointer; font-weight: 600; }
+#view-canvas .canvas-stimulus summary { cursor: pointer; font-weight: 600; }
 
 /* Folder tree & File list */
-.canvas-files-grid { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; }
-@media (max-width: 720px) { .canvas-files-grid { grid-template-columns: 1fr; } }
-.canvas-row {
+#view-canvas .canvas-files-grid { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 14px; }
+@media (max-width: 720px) { #view-canvas .canvas-files-grid { grid-template-columns: 1fr; } }
+#view-canvas .canvas-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -246,10 +275,12 @@
   border: 1px solid var(--border-hairline);
   border-radius: 10px;
   background: var(--bg-card);
+  cursor: pointer;
 }
-.canvas-stack { display: flex; flex-direction: column; gap: 8px; }
+#view-canvas .canvas-row:hover { background: var(--bg-hover); }
+#view-canvas .canvas-stack { display: flex; flex-direction: column; gap: 10px; }
 
-/* Token Connect Form */
+/* Token Connect Form (inside PolyKitSheet modal) */
 .canvas-login-form { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
 .canvas-field { display: flex; flex-direction: column; gap: 5px; }
 .canvas-field-head { display: flex; align-items: center; justify-content: space-between; }
@@ -257,7 +288,7 @@
 .canvas-field-actions { display: flex; gap: 8px; margin-top: 4px; }
 .canvas-inline-alert { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg-hover); font-size: 12.5px; }
 
-/* Study Hub addon question types */
+/* Study Hub addon question types (strictly .canvas-cat-* prefixed) */
 .canvas-cat-widget { display: flex; flex-direction: column; gap: 10px; }
 .canvas-cat-tray { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; border: 1px dashed var(--border-strong); border-radius: 10px; min-height: 44px; }
 .canvas-cat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
@@ -268,3 +299,38 @@
 .canvas-cat-chip { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text-primary); font-size: 12.5px; cursor: pointer; }
 .canvas-cat-chip.is-selected { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .canvas-cat-chip.is-placed { background: var(--accent-soft); border-color: var(--accent); }
+
+/* Course workspace back button & Planner Notes form */
+#view-canvas .canvas-ws-head-left { display: flex; flex-direction: column; gap: 4px; }
+#view-canvas .canvas-back-dash { padding-left: 6px; padding-right: 10px; font-weight: 600; color: var(--text-secondary); }
+#view-canvas .canvas-back-dash:hover { color: var(--text-primary); }
+#view-canvas .canvas-planner-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+#view-canvas .canvas-planner-form input[name="title"] { flex: 1; min-width: 180px; }
+
+/* Settings -> Addons: Canvas To-Do & Tasks Sync card (strictly .canvas-sync-* prefixed) */
+.canvas-sync-settings { display: flex; flex-direction: column; gap: 12px; }
+.canvas-sync-option { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 13px; }
+.canvas-sync-option input[type="checkbox"] { margin-top: 3px; flex-shrink: 0; }
+.canvas-sync-option > span { display: flex; flex-direction: column; gap: 2px; }
+.canvas-sync-desc { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+.canvas-sync-actions { display: flex; align-items: center; gap: 10px; padding-top: 4px; border-top: 1px solid var(--border-hairline); }
+
+/* Canvas Today Bento widgets (strictly .canvas-widget / .canvas-w-* prefixed) */
+.canvas-widget { display: flex; flex-direction: column; min-height: 0; }
+.canvas-widget .canvas-w-head { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.canvas-widget .canvas-w-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-widget .canvas-w-actions { display: inline-flex; align-items: center; gap: 2px; }
+.canvas-widget .canvas-w-body { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; }
+.canvas-widget .canvas-w-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 6px 0; }
+.canvas-widget .canvas-w-grade-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
+.canvas-widget .canvas-w-grade-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.canvas-widget .canvas-w-grade-text { display: flex; flex-direction: column; min-width: 0; }
+.canvas-widget .canvas-w-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.canvas-widget .canvas-w-thread { display: flex; flex: 1; flex-direction: column; gap: 6px; min-height: 0; overflow: auto; }
+.canvas-widget .canvas-w-msg { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border-hairline); background: var(--bg-card-subtle); font-size: 12.5px; line-height: 1.4; white-space: pre-wrap; }
+.canvas-widget .canvas-w-msg-meta { font-size: 10px; color: var(--text-tertiary); margin-bottom: 3px; }
+.canvas-widget .canvas-w-compose { display: flex; gap: 6px; padding-top: 4px; }
+.canvas-widget .canvas-w-compose .input { flex: 1; min-width: 0; }
+.canvas-widget .canvas-w-section-label { font-family: var(--font-mono); font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-tertiary); margin-top: 4px; }
+.canvas-widget .canvas-w-todo-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border: 1px solid var(--border-hairline); border-radius: 8px; background: var(--bg-card-subtle); }
+.canvas-widget .canvas-w-todo-text { min-width: 0; flex: 1; }

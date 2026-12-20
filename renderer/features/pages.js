@@ -60,7 +60,7 @@
 
   async function renderReader({ container, title, html, htmlUrl, api, onBack, onRoute }) {
     container.innerHTML = `<div class="card canvas-stack">
-      <div class="canvas-topbar" style="padding:8px 10px;">
+      <div class="canvas-section-head">
         <div style="display:flex;align-items:center;gap:8px;">
           ${onBack ? '<button type="button" class="btn btn-sm" id="canvas-page-back">&larr; Back</button>' : ''}
           <strong>${esc(title || 'Page')}</strong>

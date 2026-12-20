@@ -61,10 +61,11 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
       return { success: false, tokenExpired: Boolean(client.tokenExpired), message: client.tokenExpired ? 'Canvas token expired — reconnect to sync.' : 'Not signed in to Canvas.' };
     }
     try {
-      const [courses, todo, plannerItems, calendarEvents, conversations] = await Promise.all([
+      const [courses, todo, plannerItems, plannerNotes, calendarEvents, conversations] = await Promise.all([
         client.getCourses().catch((err) => { if (err.tokenExpired) throw err; return []; }),
         client.getTodo().catch(() => []),
         client.getPlannerItems().catch(() => []),
+        client.getPlannerNotes().catch(() => []),
         client.getCalendarEvents().catch(() => []),
         client.getConversations().catch(() => []),
       ]);
@@ -175,6 +176,7 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
         teachers: [],
         todo: Array.isArray(todo) ? todo : [],
         plannerItems: Array.isArray(plannerItems) ? plannerItems : [],
+        plannerNotes: Array.isArray(plannerNotes) ? plannerNotes : [],
         calendarEvents: Array.isArray(calendarEvents) ? calendarEvents : [],
         messages: (conversations || []).map((conv) => ({
           ...conv,

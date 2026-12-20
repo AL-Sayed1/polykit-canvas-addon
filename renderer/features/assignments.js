@@ -54,7 +54,7 @@
       const types = Array.isArray(a.submission_types) ? a.submission_types : [];
       const canSubmit = types.some((t) => ['online_upload', 'online_text_entry', 'online_url'].includes(t)) && !a.locked_for_user;
       container.innerHTML = `<div class="card canvas-stack">
-        <div class="canvas-topbar" style="padding:8px 10px;">
+        <div class="canvas-section-head">
           <button type="button" class="btn btn-sm" id="canvas-assign-back">&larr; Assignments</button>
           <div class="wrap-flex">${statusPill(a)}<button type="button" class="btn btn-ghost btn-sm" id="canvas-assign-ext">Open in Canvas &#8599;</button></div>
         </div>
@@ -100,7 +100,7 @@
         : groups.filter((g) => (g.assignments || []).length);
 
       container.innerHTML = `<div class="canvas-stack">
-        <div class="canvas-topbar" style="padding:8px 12px;">
+        <div class="canvas-section-head">
           <strong>Assignments (${allAssignments.length})</strong>
           <div class="wrap-flex">
             <button type="button" class="btn btn-xs${sortMode === 'groups' ? ' btn-primary' : ''}" data-asort="groups">By Group</button>

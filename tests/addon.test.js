@@ -65,3 +65,132 @@ test('all 4 Canvas token guide screenshots exist and are non-empty PNGs', () => 
     assert.equal(buf[1], 0x50);
   }
 });
+
+test('Step 3 Canvas token guide documents required Expiration date/time (max 120 days)', () => {
+  const mainSrc = fs.readFileSync(path.join(ROOT, 'renderer/main.js'), 'utf8');
+  assert.match(mainSrc, /Expiration date/i);
+  assert.match(mainSrc, /Expiration time/i);
+  assert.match(mainSrc, /120 days/i);
+  assert.doesNotMatch(mainSrc, /optionally set an expiration date/i);
+  const connectSrc = fs.readFileSync(path.join(ROOT, 'renderer/features/connectSheet.js'), 'utf8');
+  assert.match(connectSrc, /120 days/i);
+});
+
+test('listCourseFilesForVault falls back to Module File items and Assignment attachments when Files tab is 403', async () => {
+  const { CanvasClient } = require('../main/services/canvasClient');
+  const client = new CanvasClient({ store: { get: () => ({ baseUrl: 'https://canvas.example.edu', token: 'tok' }), save() {} } });
+  client.getFolders = async () => { throw Object.assign(new Error('Forbidden'), { status: 403 }); };
+  client.getFiles = async () => { throw Object.assign(new Error('Forbidden'), { status: 403 }); };
+  client.getModules = async () => [{ name: 'Week 1', items: [{ type: 'File', content_id: 501 }] }];
+  client.getAssignments = async () => [{ attachments: [{ id: 601, filename: 'rubric.pdf', url: 'https://canvas.example.edu/files/601/download', size: 2048, 'content-type': 'application/pdf' }] }];
+  client.request = async (p) => {
+    if (p === '/api/v1/files/501') {
+      return { json: { id: 501, filename: 'slides.pdf', url: 'https://canvas.example.edu/files/501/download', size: 4096, 'content-type': 'application/pdf' } };
+    }
+    throw new Error(`unexpected ${p}`);
+  };
+  const sections = await client.listCourseFilesForVault('canvas:42');
+  assert.equal(sections.length, 2);
+  const allFiles = sections.flatMap((s) => s.modules.flatMap((m) => m.files));
+  assert.deepEqual(allFiles.map((f) => f.filename).sort(), ['rubric.pdf', 'slides.pdf']);
+});
+
+test('dismissTodo strictly enforces same-origin /api/v1/users/self/todo path (I-6)', async () => {
+  const { CanvasClient } = require('../main/services/canvasClient');
+  const calls = [];
+  const client = new CanvasClient({ store: { get: () => ({ baseUrl: 'https://canvas.example.edu', token: 'tok' }), save() {} } });
+  client.request = async (p, opts) => { calls.push({ p, method: opts?.method }); return { json: { ok: true } }; };
+
+  assert.throws(() => client.dismissTodo('https://evil.example.com/api/v1/users/self/todo?x=1'), /outside Canvas self\/todo/i);
+  assert.throws(() => client.dismissTodo('https://canvas.example.edu/api/v1/courses/1/assignments/2/submissions'), /outside Canvas self\/todo/i);
+  assert.equal(calls.length, 0);
+
+  await client.dismissTodo('/api/v1/users/self/todo/assignment_42?ignore=true');
+  assert.deepEqual(calls, [{ p: '/api/v1/users/self/todo/assignment_42?ignore=true', method: 'DELETE' }]);
+});
+
+test('CanvasTodoSync defaults OFF, creates mapped tasks without duplicates, marks cleared complete (never deletes), and never submits coursework', async () => {
+  require('../renderer/features/todoSync');
+  const TodoSync = globalThis.CanvasTodoSync;
+  assert.ok(TodoSync);
+
+  const memStorage = new Map();
+  const tasks = new Map();
+  let seq = 1;
+  const invokeCalls = [];
+  const api = {
+    storage: { get: (k) => memStorage.get(k), set: (k, v) => memStorage.set(k, structuredClone(v)) },
+    invoke: async (ch, payload) => { invokeCalls.push({ ch, payload }); return { success: true }; },
+    toast() {},
+    tasks: {
+      read: async (id) => (tasks.has(id) ? structuredClone(tasks.get(id)) : null),
+      create: async (spec) => {
+        const id = `t_${seq++}`;
+        const t = { id, rev: 1, completed: false, ...spec };
+        tasks.set(id, t);
+        return structuredClone(t);
+      },
+      update: async (id, patch) => {
+        const cur = tasks.get(id);
+        const next = { ...cur, ...patch, rev: cur.rev + 1 };
+        tasks.set(id, next);
+        return structuredClone(next);
+      },
+      remove: async () => { throw new Error('must never delete synced tasks'); },
+      onChange() {},
+    },
+  };
+
+  let cache = {
+    courses: [{ id: '10', code: 'CS101' }],
+    todo: [{ type: 'submitting', course_id: 10, assignment: { id: 99, name: 'Lab 1', due_at: '2026-12-25T23:59:00Z' }, html_url: 'https://canvas.example.edu/courses/10/assignments/99', ignore: '/api/v1/users/self/todo/assignment_99' }],
+    plannerNotes: [],
+  };
+  const sync = TodoSync.init({ api, getCache: () => cache, getAuth: () => ({ authenticated: true }) });
+  assert.equal(sync.getConfig().enabled, false, 'sync must default OFF');
+  const skipped = await sync.reconcile(cache);
+  assert.equal(skipped.skipped, true);
+  assert.equal(tasks.size, 0);
+
+  // Enable sync and reconcile twice -> only 1 task created.
+  memStorage.set('todoSyncConfig', { enabled: true, dismissOnComplete: false, syncPlannerNotes: false });
+  const r1 = await sync.reconcile(cache);
+  assert.equal(r1.created, 1);
+  const r2 = await sync.reconcile(cache);
+  assert.equal(r2.created, 0);
+  assert.equal(tasks.size, 1);
+
+  // Clear from Canvas -> marks complete, NEVER deletes.
+  cache = { ...cache, todo: [] };
+  const r3 = await sync.reconcile(cache);
+  assert.equal(r3.completed, 1);
+  assert.equal(tasks.size, 1);
+  assert.equal([...tasks.values()][0].completed, true);
+  assert.equal(invokeCalls.length, 0, 'must never call submission or dismiss endpoint when dismissOnComplete is false');
+  delete globalThis.CanvasTodoSync;
+});
+
+test('Canvas Today widgets register shelf-only (autoAdd: false)', () => {
+  require('../renderer/features/todayWidgets');
+  const registered = [];
+  globalThis.CanvasTodayWidgets.register({
+    api: {
+      widgets: { register: (spec, opts) => registered.push({ id: spec.id, autoAdd: opts?.autoAdd, category: spec.category }) },
+      invoke: async () => ({ success: true, data: [] }),
+      toast() {},
+    },
+    getAuth: () => ({ authenticated: false }),
+    getCache: () => ({}),
+    setCache() {},
+    openConnect() {},
+    openCourse() {},
+    openMode() {},
+    onPlannerChanged() {},
+  });
+  assert.deepEqual(registered.map((r) => r.id).sort(), ['canvas-grades', 'canvas-inbox', 'canvas-planner']);
+  for (const r of registered) {
+    assert.equal(r.autoAdd, false);
+    assert.equal(r.category, 'coursework');
+  }
+  delete globalThis.CanvasTodayWidgets;
+});

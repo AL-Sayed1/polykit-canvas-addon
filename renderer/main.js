@@ -9,11 +9,13 @@
 
   pkRoot.PolyKitAddons.register('canvas', async (api) => {
     let auth = { authenticated: false, tokenExpired: false, baseUrl: '', userInfo: null };
-    let cache = { courses: [], assignments: [], assessments: [], grades: [], announcements: [], updates: [], messages: [], todo: [], calendarEvents: [] };
+    let cache = { courses: [], assignments: [], assessments: [], grades: [], announcements: [], updates: [], messages: [], todo: [], plannerNotes: [], calendarEvents: [] };
     let mode = 'dashboard'; // 'dashboard' | 'todo' | 'grades' | 'inbox' | 'course'
     let activeCourseId = '';
     let activeCourseTab = 'modules';
     let hubSection = null;
+    let webLinkEl = null;
+    let vaultStatus = { courses: {}, files: [] };
 
     // Register Canvas New Quizzes categorization question type (core has no multi-bucket sorting type).
     // New Quizzes hot-spot maps directly onto Study Hub's existing ddmarker type.
@@ -26,15 +28,54 @@
     const cachedRes = await api.invoke('cached').catch(() => null);
     if (cachedRes?.success && cachedRes.data) cache = { ...cache, ...cachedRes.data };
 
+    const updateWebLink = () => {
+      if (webLinkEl) { webLinkEl.remove(); webLinkEl = null; }
+      if (auth.authenticated && auth.baseUrl) {
+        try {
+          webLinkEl = api.links.add({
+            label: 'Canvas Web',
+            url: auth.baseUrl,
+            title: 'Open Canvas LMS in browser',
+          });
+        } catch {}
+      }
+    };
+    updateWebLink();
+
+    const hydrateVault = async () => {
+      if (!pkRoot.polykit?.vault?.status) return;
+      const vs = await pkRoot.polykit.vault.status().catch(() => null);
+      if (vs?.success) vaultStatus = { courses: vs.courses || {}, files: vs.files || [] };
+    };
+    await hydrateVault();
+    if (pkRoot.polykit?.vault?.onUpdated) {
+      pkRoot.polykit.vault.onUpdated((payload) => {
+        if (payload?.status) {
+          vaultStatus = { courses: payload.status.courses || {}, files: payload.status.files || [] };
+          if (hubSection && !hubSection.classList.contains('hidden')) renderWorkspace();
+        }
+      });
+    }
+
+    const todoSync = pkRoot.CanvasTodoSync?.init?.({
+      api,
+      getCache: () => cache,
+      getAuth: () => auth,
+    }) || null;
+
     const openConnect = () => pkRoot.CanvasConnectSheet?.open({
       api,
       auth,
       onConnected: async (res) => {
         auth = { authenticated: true, tokenExpired: false, baseUrl: res.baseUrl, userInfo: res.userInfo };
+        updateWebLink();
         api.status.refresh();
         api.render();
         const synced = await api.invoke('sync').catch(() => null);
-        if (synced?.success && synced.data) cache = { ...cache, ...synced.data };
+        if (synced?.success && synced.data) {
+          cache = { ...cache, ...synced.data };
+          await todoSync?.reconcile?.(cache);
+        }
         renderWorkspace();
       },
     });
@@ -98,6 +139,9 @@
         });
       } else if (tab === 'files') {
         const [fo, fi] = await Promise.all([api.invoke('folders', { courseId: cid }), api.invoke('files', { courseId: cid })]);
+        const vKey = `canvas:${String(cid).replace(/^canvas:/, '')}`;
+        const vEntry = vaultStatus.courses?.[vKey] || null;
+        const vFiles = (vaultStatus.files || []).filter((vf) => String(vf.courseId) === vKey);
         pkRoot.CanvasFilesView?.render({
           container: mainEl,
           courseId: cid,
@@ -106,6 +150,12 @@
           folders: fo?.data || [],
           files: fi?.data || [],
           error: fi?.success ? '' : (fi?.message || 'Files unavailable.'),
+          vaultEntry: vEntry,
+          vaultFiles: vFiles,
+          onVaultChanged: (nextStatus) => {
+            if (nextStatus) vaultStatus = { courses: nextStatus.courses || {}, files: nextStatus.files || [] };
+            renderWorkspace();
+          },
           api,
         });
       } else if (tab === 'assignments') {
@@ -156,17 +206,16 @@
       }
 
       const courses = cache.courses || [];
-      top.innerHTML = `<div class="canvas-topbar">
-        <div class="canvas-mode-tabs">
+      top.innerHTML = `<div class="hub-subbar canvas-subbar">
+        <div class="segmented" role="tablist" aria-label="Canvas sections">
           ${[['dashboard', 'Dashboard'], ['todo', 'To Do'], ['grades', 'Grades Overview'], ['inbox', 'Inbox']].map(([id, label]) =>
-            `<button type="button" class="canvas-mode-btn${mode === id ? ' active' : ''}" data-cmode="${id}">${label}</button>`).join('')}
+            `<button type="button" class="${mode === id ? 'active' : ''}" data-cmode="${id}">${label}</button>`).join('')}
         </div>
-        <div class="canvas-topbar-right">
-          <select class="select" id="canvas-course-picker" aria-label="Jump to course">
+        <div class="hub-subbar-actions">
+          <select class="select canvas-course-picker" id="canvas-course-picker" aria-label="Jump to course">
             <option value="">Jump to course…</option>
             ${courses.map((c) => `<option value="${esc(c.id)}"${mode === 'course' && String(c.id) === activeCourseId ? ' selected' : ''}>${esc(c.code)} — ${esc(c.title)}</option>`).join('')}
           </select>
-          <button type="button" class="btn btn-sm" id="canvas-btn-sync">Sync</button>
           ${auth.baseUrl ? `<button type="button" class="btn btn-ghost btn-sm" id="canvas-btn-web">Canvas Web &#8599;</button>` : ''}
         </div>
       </div>`;
@@ -177,37 +226,186 @@
       top.querySelector('#canvas-course-picker')?.addEventListener('change', (e) => {
         if (e.target.value) openCourse(e.target.value, 'modules');
       });
-      top.querySelector('#canvas-btn-sync')?.addEventListener('click', async () => {
-        api.toast('Syncing Canvas…');
-        const res = await api.invoke('sync');
-        if (res?.success && res.data) { cache = { ...cache, ...res.data }; api.toast('Canvas synced.'); }
-        else api.toast(res?.message || 'Sync failed.');
-        renderWorkspace();
-      });
       top.querySelector('#canvas-btn-web')?.addEventListener('click', () => pkRoot.polykit?.window?.openExternal?.(auth.baseUrl));
 
       if (mode === 'dashboard') {
         pkRoot.CanvasDashboardView?.render({
           container: body,
           cache,
+          vaultCourses: vaultStatus.courses || {},
           openCourse,
           openQuizImport: () => openQuizImport(),
           openInbox: () => { mode = 'inbox'; renderWorkspace(); },
         });
       } else if (mode === 'todo') {
-        const todo = (cache.assignments || []).filter((a) => a.status === 'pending' || a.status === 'overdue');
-        body.innerHTML = `<div class="canvas-stack">
-          <div class="section-heading"><span>To Do &amp; Upcoming (${todo.length})</span></div>
-          ${todo.length ? todo.map((a) => `<div class="canvas-row"><div><div class="mono" style="font-size:11px;color:var(--text-tertiary)">${esc(a.courseCode)}</div><strong>${esc(a.title)}</strong></div><button type="button" class="btn btn-sm" data-todo-cid="${esc(a.courseId)}">Open</button></div>`).join('') : '<div class="card"><p class="pk-muted-text">All caught up!</p></div>'}
+        const todoItems = Array.isArray(cache.todo) && cache.todo.length
+          ? cache.todo
+          : (cache.assignments || []).filter((a) => a.status === 'pending' || a.status === 'overdue');
+        const notes = (Array.isArray(cache.plannerNotes) ? cache.plannerNotes : []).filter((n) => n?.workflow_state !== 'deleted');
+        const syncCfg = todoSync?.getConfig?.() || { enabled: false };
+        body.innerHTML = `<div class="canvas-stack canvas-todo-page">
+          <div class="canvas-section-head">
+            <strong>To Do &amp; Upcoming (${todoItems.length})</strong>
+            <div class="wrap-flex" style="gap:8px;align-items:center;">
+              <span class="pill ${syncCfg.enabled ? 'pill-submitted' : 'pill-neutral'} mono">${syncCfg.enabled ? 'Tasks sync ON' : 'Tasks sync OFF'}</span>
+              <button type="button" class="btn btn-ghost btn-sm" id="canvas-todo-sync-settings">Tasks Sync Settings</button>
+            </div>
+          </div>
+          ${todoItems.length ? todoItems.map((it) => {
+            const isRaw = Boolean(it.assignment || it.quiz || it.ignore);
+            const title = isRaw ? (it.assignment?.name || it.quiz?.title || it.title || 'Canvas item') : (it.title || 'Assignment');
+            const sub = isRaw ? (it.context_name || 'Canvas') : (it.courseCode || 'Canvas');
+            const cid = isRaw ? (it.course_id || it.assignment?.course_id || it.quiz?.course_id || '') : (it.courseId || '');
+            const ignoreUrl = isRaw ? (it.ignore || '') : '';
+            const tab = isRaw && it.type === 'quiz' ? 'quizzes' : 'assignments';
+            return `<div class="canvas-row">
+              <div><div class="mono" style="font-size:11px;color:var(--text-tertiary)">${esc(sub)}</div><strong>${esc(title)}</strong></div>
+              <div class="wrap-flex" style="gap:6px;">
+                ${ignoreUrl ? `<button type="button" class="btn btn-ghost btn-sm" data-todo-dismiss="${esc(ignoreUrl)}" title="Dismiss from Canvas To-Do (does not submit)">Dismiss</button>` : ''}
+                ${cid ? `<button type="button" class="btn btn-sm" data-todo-cid="${esc(cid)}" data-todo-tab="${tab}">Open</button>` : ''}
+              </div>
+            </div>`;
+          }).join('') : '<div class="card"><p class="pk-muted-text">All caught up!</p></div>'}
+          <div class="canvas-section-head" style="margin-top:14px;">
+            <strong>Planner Notes (${notes.length})</strong>
+          </div>
+          <form class="canvas-planner-form" id="canvas-planner-create">
+            <input type="text" class="input" name="title" placeholder="New personal planner note…" maxlength="200" required />
+            <input type="date" class="input" name="date" style="max-width:165px;" aria-label="Due date" />
+            <button type="submit" class="btn btn-primary btn-sm">+ Add Note</button>
+          </form>
+          ${notes.length ? notes.map((n) => `<div class="canvas-row">
+            <div>
+              <strong>${esc(n.title || 'Note')}</strong>
+              ${n.todo_date ? `<div class="mono" style="font-size:11px;color:var(--text-tertiary)">${esc(new Date(n.todo_date).toLocaleDateString())}</div>` : ''}
+              ${n.details ? `<div class="canvas-course-meta">${esc(n.details)}</div>` : ''}
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" data-note-del="${esc(n.id)}" title="Delete planner note">Delete</button>
+          </div>`).join('') : '<div class="card"><p class="pk-muted-text">No personal planner notes yet.</p></div>'}
         </div>`;
-        body.querySelectorAll('[data-todo-cid]').forEach((b) => b.addEventListener('click', () => openCourse(b.dataset.todoCid, 'assignments')));
+        body.querySelector('#canvas-todo-sync-settings')?.addEventListener('click', () => todoSync?.revealSettings?.());
+        body.querySelectorAll('[data-todo-cid]').forEach((b) => b.addEventListener('click', () => openCourse(b.dataset.todoCid, b.dataset.todoTab || 'assignments')));
+        body.querySelectorAll('[data-todo-dismiss]').forEach((b) => b.addEventListener('click', async () => {
+          const ignoreUrl = b.dataset.todoDismiss;
+          const res = await api.invoke('dismissTodo', { ignoreUrl }).catch((err) => ({ success: false, message: err?.message }));
+          if (res?.success) {
+            cache.todo = (cache.todo || []).filter((t) => (t.ignore || '') !== ignoreUrl);
+            api.toast('Dismissed Canvas To-Do item (not submitted).');
+            await todoSync?.reconcile?.(cache);
+            api.render();
+            renderWorkspace();
+          } else api.toast(res?.message || 'Could not dismiss To-Do item.');
+        }));
+        body.querySelector('#canvas-planner-create')?.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const title = String(fd.get('title') || '').trim();
+          const date = String(fd.get('date') || '').trim();
+          if (!title) return;
+          const res = await api.invoke('createPlannerNote', { title, todo_date: date ? `${date}T23:59:00Z` : '' }).catch((err) => ({ success: false, message: err?.message }));
+          if (res?.success && res.data) {
+            cache.plannerNotes = [res.data, ...(cache.plannerNotes || [])];
+            await todoSync?.reconcile?.(cache);
+            api.render();
+            renderWorkspace();
+          } else api.toast(res?.message || 'Could not create planner note.');
+        });
+        body.querySelectorAll('[data-note-del]').forEach((b) => b.addEventListener('click', async () => {
+          const id = b.dataset.noteDel;
+          const res = await api.invoke('deletePlannerNote', { id }).catch((err) => ({ success: false, message: err?.message }));
+          if (res?.success) {
+            cache.plannerNotes = (cache.plannerNotes || []).filter((n) => String(n.id) !== String(id));
+            await todoSync?.reconcile?.(cache);
+            api.render();
+            renderWorkspace();
+          } else api.toast(res?.message || 'Could not delete planner note.');
+        }));
       } else if (mode === 'grades') {
         pkRoot.CanvasGradesView?.renderOverview({ container: body, cache, openCourse });
       } else if (mode === 'inbox') {
         const res = await api.invoke('conversations');
         pkRoot.CanvasInboxView?.render({ container: body, conversations: res?.data || cache.messages || [], api });
       } else if (mode === 'course' && activeCourseId) {
-        body.innerHTML = '<div class="canvas-course-layout"><div id="pk-canvas-rail"></div><div class="canvas-course-main" id="pk-canvas-course-main"></div></div>';
+        const course = courses.find((c) => String(c.id) === activeCourseId) || { id: activeCourseId, code: `C${activeCourseId}`, title: `Course ${activeCourseId}` };
+        const vKey = `canvas:${String(course.id).replace(/^canvas:/, '')}`;
+        const vEntry = vaultStatus.courses?.[vKey] || null;
+        const offlineBtnHtml = pkRoot.CanvasOfflineButton?.html ? pkRoot.CanvasOfflineButton.html(vEntry) : '';
+        body.innerHTML = `<div class="split-view canvas-split-view">
+          <aside class="split-list canvas-rail-pane" id="pk-canvas-rail-pane">
+            <div id="pk-canvas-rail"></div>
+            <div class="split-resizer" id="pk-canvas-rail-resizer" aria-hidden="true"></div>
+          </aside>
+          <div class="split-detail canvas-course-detail">
+            <div class="course-ws-header canvas-ws-header">
+              <div class="canvas-ws-head-left" style="min-width:0;">
+                <div class="wrap-flex" style="gap:8px;align-items:center;">
+                  <button type="button" class="btn btn-ghost btn-sm canvas-back-dash" id="canvas-ws-back-dash">&larr; Dashboard</button>
+                  <span class="pill pill-accent mono">${esc(course.code)}</span>
+                </div>
+                <h2 class="canvas-ws-title">${esc(course.title)}</h2>
+              </div>
+              <div class="wrap-flex" style="gap:8px;align-items:center;">
+                ${offlineBtnHtml}
+                ${course.url ? `<button type="button" class="btn btn-ghost btn-sm" id="canvas-ws-open-web">Open in Canvas &#8599;</button>` : ''}
+              </div>
+            </div>
+            <div class="canvas-course-main" id="pk-canvas-course-main"></div>
+          </div>
+        </div>`;
+        const railPane = body.querySelector('#pk-canvas-rail-pane');
+        const railResizer = body.querySelector('#pk-canvas-rail-resizer');
+        if (railPane && railResizer && api.ui?.wireSplitSidebar) {
+          api.ui.wireSplitSidebar({
+            sidebar: railPane,
+            resizer: railResizer,
+            syncGroup: 'canvas',
+            defaultWidth: 210,
+            minWidth: 170,
+            maxWidth: 340,
+            keys: { width: 'polykit_canvas_rail_w', collapsed: 'polykit_canvas_rail_collapsed' },
+          });
+        }
+        const offBtn = body.querySelector('#btn-canvas-ws-offline');
+        if (offBtn && pkRoot.CanvasOfflineButton?.wire) {
+          pkRoot.CanvasOfflineButton.wire(offBtn, {
+            entry: vEntry,
+            sync: async () => {
+              const r = await pkRoot.polykit?.vault?.syncCourse?.(vKey, course.code, true, course.title, 'canvas');
+              if (r?.success) {
+                vaultStatus = { courses: r.status?.courses || {}, files: r.status?.files || [] };
+                api.toast(`Synced ${r.indexedFiles || 0} Canvas file(s) offline.`);
+                renderWorkspace();
+                return true;
+              }
+              api.toast(r?.message || 'Offline sync failed.');
+              return false;
+            },
+            searchFiles: () => {
+              const q = `in:${course.code} files: `;
+              pkRoot.PolyKitFeatures?.get?.('spotlight')?.openSpotlight?.(q);
+            },
+            openFolder: () => {
+              if (vEntry?.courseDir) pkRoot.polykit?.vault?.openFolder?.(vEntry.courseDir);
+            },
+            remove: async () => {
+              const ok = await api.ui.confirm({
+                title: `Remove offline files for ${course.code}?`,
+                text: 'Downloaded Canvas files and Spotlight index entries for this course will be removed from this computer.',
+                confirmLabel: 'Remove files',
+                danger: true,
+              });
+              if (!ok) return;
+              const r = await pkRoot.polykit?.vault?.removeCourse?.(vKey);
+              if (r?.success) {
+                vaultStatus = { courses: r.courses || {}, files: r.files || [] };
+                api.toast(`Removed offline files for ${course.code}.`);
+                renderWorkspace();
+              }
+            },
+          });
+        }
+        body.querySelector('#canvas-ws-back-dash')?.addEventListener('click', () => { mode = 'dashboard'; renderWorkspace(); });
+        body.querySelector('#canvas-ws-open-web')?.addEventListener('click', () => pkRoot.polykit?.window?.openExternal?.(course.url));
         const tabsRes = await api.invoke('courseTabs', { courseId: activeCourseId }).catch(() => null);
         pkRoot.CanvasCourseRail?.render({
           container: body.querySelector('#pk-canvas-rail'),
@@ -239,9 +437,16 @@
 
     api.capabilities.provide('coursework-hub', {
       id: 'canvas',
+      isConnected: () => Boolean(auth.authenticated),
       showTab: (tab) => {
         if (['dashboard', 'todo', 'grades', 'inbox'].includes(tab)) mode = tab;
         else if (tab === 'announcements' && cache.courses?.[0]) return openCourse(cache.courses[0].id, 'announcements');
+        api.views.show('canvas');
+        renderWorkspace();
+      },
+      openItem: (item) => {
+        if (item?.kind === 'courses' && item.id) return openCourse(String(item.id).replace(/^canvas:/, ''), 'modules');
+        if (item?.courseId) return openCourse(item.courseId, item.kind === 'assessments' ? 'quizzes' : 'assignments');
         api.views.show('canvas');
         renderWorkspace();
       },
@@ -267,6 +472,11 @@
       description: 'Connect any Canvas LMS site using a personal access token.',
       isConnected: () => Boolean(auth.authenticated),
       statusLabel: () => (auth.tokenExpired ? 'Token expired' : auth.authenticated ? 'Connected' : 'Not connected'),
+      getUser: () => (auth.authenticated && auth.userInfo ? {
+        displayName: auth.userInfo.name || auth.userInfo.short_name || '',
+        username: auth.userInfo.login_id || auth.userInfo.primary_email || '',
+        avatarUrl: auth.userInfo.avatar_url || '',
+      } : null),
       openConnect,
       signOut: async () => { await api.invoke('logout'); },
     });
@@ -309,9 +519,9 @@
     });
 
     for (const [surface, id, label, order] of [
-      ['study.sidebar.create', 'pull-quiz', 'Pull Quiz', 25],
-      ['study.ribbon.study', 'pull-quizzes', 'Pull Quizzes', 35],
-      ['study.overview.empty', 'pull-quiz-empty', 'Pull Quiz', 25],
+      ['study.sidebar.create', 'pull-quiz', 'Canvas Quiz', 25],
+      ['study.ribbon.study', 'pull-quizzes', 'Canvas Quizzes', 35],
+      ['study.overview.empty', 'pull-quiz-empty', 'Pull Canvas Quiz', 25],
       ['study.decks.empty', 'pull-canvas-quizzes', '+ Pull Canvas Quizzes', 25],
     ]) {
       api.surfaces.addAction({
@@ -382,10 +592,10 @@
         },
         {
           id: 'step-3',
-          title: '3. Name the token and generate it',
+          title: '3. Name the token, set its expiration, and generate it',
           blocks: [
-            ['p', 'In the dialog, enter `PolyKit` as the **Purpose** (optionally set an expiration date), then click **Generate Token**.'],
-            ['figure', 'polykit-addon://canvas/assets/docs/canvas-token-step3-modal.png', 'Canvas New Access Token modal with Purpose set to PolyKit', 'Set Purpose to PolyKit and click Generate Token.'],
+            ['p', 'In the dialog, enter `PolyKit` as the **Purpose**, then fill in the **required** **Expiration date \\*** and **Expiration time \\*** fields (Canvas enforces a maximum of **120 days**). Click **Generate Token**.'],
+            ['figure', 'polykit-addon://canvas/assets/docs/canvas-token-step3-modal.png', 'Canvas New Access Token modal with Purpose set to PolyKit and required Expiration date and Expiration time fields', 'Enter PolyKit as the Purpose, set the required Expiration date * and Expiration time * (max 120 days), and click Generate Token.'],
           ],
         },
         {
@@ -409,17 +619,37 @@
     api.sync.register(async () => {
       if (!auth.authenticated) return;
       const res = await api.invoke('sync').catch(() => null);
-      if (res?.success && res.data) cache = { ...cache, ...res.data };
+      if (res?.success && res.data) {
+        cache = { ...cache, ...res.data };
+        await todoSync?.reconcile?.(cache);
+      }
     });
 
     api.on('auth-changed', (next) => {
       auth = next || { authenticated: false, tokenExpired: false, baseUrl: '', userInfo: null };
+      updateWebLink();
       api.status.refresh();
       api.render();
       renderWorkspace();
     });
     api.on('coursework-updated', (next) => {
-      if (next && typeof next === 'object') { cache = { ...cache, ...next }; api.render(); }
+      if (next && typeof next === 'object') {
+        cache = { ...cache, ...next };
+        todoSync?.reconcile?.(cache);
+        api.render();
+      }
+    });
+
+    // Canvas-specific Today Bento widgets (shelf-only by default; autoAdd: false).
+    pkRoot.CanvasTodayWidgets?.register?.({
+      api,
+      getAuth: () => auth,
+      getCache: () => cache,
+      setCache: (patch) => { cache = { ...cache, ...patch }; api.render(); },
+      openConnect,
+      openCourse,
+      openMode: (m) => { mode = m; api.views.show('canvas'); renderWorkspace(); },
+      onPlannerChanged: () => { todoSync?.reconcile?.(cache); },
     });
 
     for (const [name, description] of [

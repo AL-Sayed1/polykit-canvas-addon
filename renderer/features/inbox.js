@@ -11,7 +11,7 @@
     const drawList = () => {
       const shown = unreadOnly ? conversations.filter((c) => c.workflow_state === 'unread') : conversations;
       container.innerHTML = `<div class="canvas-stack">
-        <div class="canvas-topbar" style="padding:8px 12px;">
+        <div class="canvas-section-head">
           <strong>Inbox (${shown.length})</strong>
           <label><input type="checkbox" id="canvas-inbox-unread"${unreadOnly ? ' checked' : ''} /> Unread only</label>
         </div>
@@ -34,7 +34,7 @@
 
     const drawThread = () => {
       container.innerHTML = `<div class="card canvas-stack">
-        <div class="canvas-topbar" style="padding:8px 10px;">
+        <div class="canvas-section-head">
           <button type="button" class="btn btn-sm" id="canvas-inbox-back">&larr; Inbox</button>
           <strong>${esc(active?.subject || 'Conversation')}</strong>
         </div>

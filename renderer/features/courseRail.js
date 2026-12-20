@@ -37,6 +37,7 @@
   }
 
   function render({ container, tabs, activeTab, onSelect }) {
+    if (!container) return;
     const resolved = resolveTabs(tabs);
     container.innerHTML = `<nav class="canvas-course-nav" aria-label="Course navigation">
       ${resolved.map((t) => `<button type="button" class="canvas-cnav-btn${t.id === activeTab ? ' active' : ''}" data-cnav="${esc(t.id)}">${esc(t.label)}</button>`).join('')}

@@ -27,7 +27,7 @@
             </div>
             <input class="input" id="pk-canvas-token-input" name="token" type="password" placeholder="Paste your Canvas access token" autocomplete="off" required />
             <p class="canvas-field-hint">
-              In Canvas, open <strong>Account → Settings → Approved Integrations → + New Access Token</strong>, set Purpose to <code>PolyKit</code>, and paste the generated token here.
+              In Canvas, open <strong>Account → Settings → Approved Integrations → + New Access Token</strong>, set <strong>Purpose</strong> to <code>PolyKit</code>, fill in the required <strong>Expiration date *</strong> and <strong>Expiration time *</strong> (max 120 days), and paste the generated token here.
             </p>
             <div class="canvas-field-actions">
               <button type="button" class="btn btn-sm" id="pk-canvas-how-token">How to get a token</button>
@@ -73,9 +73,13 @@
       const guideBtn = pkRoot.document?.getElementById('pk-canvas-how-token');
       if (guideBtn) {
         guideBtn.addEventListener('click', () => {
-          // Close the open sheet backdrop cleanly before navigating to Help Docs.
-          const cancelBtn = guideBtn.closest('.sheet, .sheet-card')?.querySelector('button.btn:not(.btn-primary)');
-          cancelBtn?.click?.();
+          // Close the modal backdrop explicitly (avoid matching #pk-canvas-toggle-token!).
+          const backdrop = guideBtn.closest('.sheet-backdrop');
+          const footerBtns = [...(backdrop?.querySelectorAll('.sheet-actions button, .sheet-footer button, .pk-sheet-actions button') || [])];
+          const cancelBtn = footerBtns.find((b) => /^cancel$/i.test((b.textContent || '').trim()))
+            || footerBtns.find((b) => !b.classList.contains('btn-primary'));
+          if (cancelBtn) cancelBtn.click();
+          else if (backdrop) backdrop.click();
           api.help?.open?.('canvas-token-guide');
         });
       }

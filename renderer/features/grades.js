@@ -44,7 +44,7 @@
 
     const draw = () => {
       container.innerHTML = `<div class="canvas-stack">
-        <div class="canvas-topbar" style="padding:8px 12px;">
+        <div class="canvas-section-head">
           <div><strong>Projected Grade (What-If)</strong> <span class="pill pill-accent mono" id="canvas-whatif-total">${esc(compute())}</span></div>
           ${whatIf.size ? '<button type="button" class="btn btn-xs" id="canvas-whatif-reset">Reset What-If</button>' : ''}
         </div>
