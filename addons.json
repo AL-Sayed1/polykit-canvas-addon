@@ -43,6 +43,13 @@
       ],
       "versions": [
         {
+          "version": "1.0.2",
+          "polykit": "4.0.0",
+          "url": "https://github.com/AL-Sayed1/polykit-canvas-addon/releases/download/canvas-v1.0.2/canvas.pkaddon",
+          "sha256": "1ec88c56e4a0cfab1ce1f6a27ffbe369ee731bcf2fd9e3ba3b5b7c3c445e5902",
+          "size": 591398
+        },
+        {
           "version": "1.0.1",
           "polykit": "4.0.0",
           "url": "https://github.com/AL-Sayed1/polykit-canvas-addon/releases/download/canvas-v1.0.1/canvas.pkaddon",
