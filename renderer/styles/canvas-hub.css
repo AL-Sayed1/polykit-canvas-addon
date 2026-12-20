@@ -287,11 +287,50 @@
 #view-canvas .canvas-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; }
 
 /* Token Connect Form (inside PolyKitSheet modal) */
+.canvas-login-error {
+  padding: 9px 12px;
+  margin-top: 8px;
+  border-radius: 9px;
+  background: var(--red-soft, rgba(220, 68, 68, 0.12));
+  border: 1px solid var(--red, #e05a5a);
+  color: var(--red, #e05a5a);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
 .canvas-login-form { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
 .canvas-field { display: flex; flex-direction: column; gap: 5px; }
-.canvas-field-head { display: flex; align-items: center; justify-content: space-between; }
+.canvas-field .field-label { margin-bottom: 0; }
+.canvas-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .canvas-field-hint { margin: 2px 0 0; font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
 .canvas-field-actions { display: flex; gap: 8px; margin-top: 4px; }
+.canvas-token-help {
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--bg-card-subtle);
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.canvas-token-help summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--text-primary);
+  list-style: none;
+  user-select: none;
+}
+.canvas-token-help summary::-webkit-details-marker { display: none; }
+.canvas-token-help summary::before { content: '▸ '; color: var(--text-tertiary); font-size: 11px; }
+.canvas-token-help[open] summary::before { content: '▾ '; }
+.canvas-token-steps {
+  margin: 8px 0 6px;
+  padding-left: 18px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.canvas-token-guide-btn { color: var(--accent); padding-left: 0; }
+.canvas-login-privacy { margin: 2px 0 0; font-size: 11.5px; color: var(--text-tertiary); line-height: 1.45; }
 .canvas-inline-alert { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg-hover); font-size: 12.5px; }
 
 /* Connection details (inside PolyKitSheet modal) */
