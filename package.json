@@ -1,6 +1,6 @@
 {
   "name": "polykit-canvas-addon",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Canvas LMS addon for PolyKit 4.0+ with a Canvas-native layout, modules, guarded submissions, What-If grades, offline files, Classic & New Quizzes Study Hub import, and read-only AI tools.",
   "license": "GPL-3.0-only",
   "repository": {

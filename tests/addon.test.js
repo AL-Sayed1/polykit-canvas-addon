@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, '..');
 test('addon.json manifest satisfies PolyKit 4.0+ requirements and references existing files', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'addon.json'), 'utf8'));
   assert.equal(manifest.id, 'canvas');
-  assert.equal(manifest.polykit, '>=4.0.0');
+  assert.equal(manifest.polykit, '>=4.1.0');
   assert.ok(fs.existsSync(path.join(ROOT, manifest.main)));
   assert.ok(fs.existsSync(path.join(ROOT, manifest.mcp)));
   assert.ok(fs.existsSync(path.join(ROOT, manifest.logo)));
@@ -24,9 +24,8 @@ test('addon.json manifest satisfies PolyKit 4.0+ requirements and references exi
 test('MCP module registers strictly read-only Canvas tools', () => {
   const mcp = require('../mcp/index');
   const registered = [];
-  const zStub = {
-    string: () => ({ optional: () => ({ describe: () => ({}) }), describe: () => ({}) }),
-  };
+  const chain = () => new Proxy({}, { get: () => chain });
+  const zStub = { string: chain, number: chain };
   mcp.register({
     server: {},
     z: zStub,

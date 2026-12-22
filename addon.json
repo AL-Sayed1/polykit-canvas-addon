@@ -1,12 +1,12 @@
 {
   "id": "canvas",
   "name": "Canvas LMS",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Connect any Canvas LMS site with a Canvas-native layout: course cards, modules, guarded submissions, What-If grades, offline files, Study Hub quiz import (Classic + New Quizzes), and read-only AI tools.",
   "author": "AL-Sayed1",
   "homepage": "https://github.com/AL-Sayed1/polykit-canvas-addon",
   "logo": "logo.png",
-  "polykit": ">=4.0.0",
+  "polykit": ">=4.1.0",
   "main": "main/index.js",
   "mcp": "mcp/index.js",
   "renderer": {
@@ -54,6 +54,30 @@
       "default": false
     }
   ],
+  "provides": [
+    {
+      "name": "coursework-hub",
+      "in": "app",
+      "version": "1",
+      "summary": "The Canvas workspace as PolyKit's Coursework Hub.",
+      "members": {
+        "isConnected()": "True when signed in.",
+        "showTab(tab)": "Opens the hub on a tab.",
+        "openItem(item)": "Opens a course, assignment or quiz from coursework data.",
+        "openConnect()": "Opens the sign-in window."
+      }
+    },
+    {
+      "name": "lms.canvas",
+      "in": "main",
+      "version": "1",
+      "summary": "The signed-in Canvas: its client and the in-app web review window.",
+      "members": {
+        "client": "The Canvas REST client for the signed-in person.",
+        "webReview": "Opens Canvas pages in a signed-in window."
+      }
+    }
+  ],
   "shortcuts": [
     {
       "name": "open-hub",
@@ -64,6 +88,12 @@
         "mac": "Mod+Shift+C"
       },
       "view": "canvas"
-    }
+    },
+    { "name": "tab-1", "label": "Canvas: Dashboard", "keys": "Alt+1", "when": "canvas" },
+    { "name": "tab-2", "label": "Canvas: To Do", "keys": "Alt+2", "when": "canvas" },
+    { "name": "tab-3", "label": "Canvas: Grades", "keys": "Alt+3", "when": "canvas" },
+    { "name": "tab-4", "label": "Canvas: Inbox", "keys": "Alt+4", "when": "canvas" },
+    { "name": "tab-prev", "label": "Canvas: previous tab", "keys": "Alt+[", "when": "canvas" },
+    { "name": "tab-next", "label": "Canvas: next tab", "keys": "Alt+]", "when": "canvas" }
   ]
 }

@@ -9,7 +9,7 @@
 
   pkRoot.PolyKitAddons.register('canvas', async (api) => {
     let auth = { authenticated: false, tokenExpired: false, baseUrl: '', userInfo: null };
-    let cache = { courses: [], assignments: [], assessments: [], grades: [], announcements: [], updates: [], messages: [], todo: [], plannerNotes: [], calendarEvents: [] };
+    let cache = { courses: [], assignments: [], assessments: [], grades: [], announcements: [], updates: [], messages: [], materials: [], todo: [], plannerNotes: [], calendarEvents: [] };
     let mode = 'dashboard'; // 'dashboard' | 'todo' | 'grades' | 'inbox' | 'course'
     let activeCourseId = '';
     let activeCourseTab = 'modules';
@@ -442,6 +442,16 @@
       onShow: () => renderWorkspace(),
     });
 
+    // Sub-tab keys (addon.json `shortcuts`, live only on this page).
+    const HUB_MODES = ['dashboard', 'todo', 'grades', 'inbox'];
+    const openMode = (index) => {
+      mode = HUB_MODES[(index + HUB_MODES.length) % HUB_MODES.length];
+      renderWorkspace();
+    };
+    HUB_MODES.forEach((_, i) => api.shortcuts.on(`tab-${i + 1}`, () => openMode(i)));
+    api.shortcuts.on('tab-prev', () => openMode(Math.max(0, HUB_MODES.indexOf(mode)) - 1));
+    api.shortcuts.on('tab-next', () => openMode(Math.max(0, HUB_MODES.indexOf(mode)) + 1));
+
     api.capabilities.provide('coursework-hub', {
       id: 'canvas',
       isConnected: () => Boolean(auth.authenticated),
@@ -463,7 +473,7 @@
     api.coursework.registerProvider({
       id: 'canvas',
       label: 'Canvas LMS',
-      capabilities: ['courses', 'assignments', 'assessments', 'grades', 'announcements', 'messages', 'quizzes'],
+      capabilities: ['courses', 'assignments', 'assessments', 'grades', 'announcements', 'messages', 'quizzes', 'materials'],
       getData: (kind) => (Array.isArray(cache[kind]) ? cache[kind] : []),
       openItem: (item) => {
         if (item?.kind === 'courses' && item.id) return openCourse(String(item.id).replace(/^canvas:/, ''), 'modules');
@@ -568,6 +578,24 @@
         },
       });
     }
+    api.spotlight.addScope({
+      id: 'materials',
+      aliases: ['material'],
+      label: 'Canvas Material',
+      description: 'Search Canvas course files.',
+      search: (query) => {
+        const q = String(query || '').toLowerCase();
+        return (cache.materials || [])
+          .filter((m) => !q || [m.name, m.courseCode, m.section].filter(Boolean).join(' ').toLowerCase().includes(q))
+          .slice(0, 12)
+          .map((m) => ({
+            label: m.name,
+            sub: `Canvas · ${m.courseCode || 'Course'}`,
+            badge: 'Canvas Material',
+            action: () => openCourse(m.courseId, 'files'),
+          }));
+      },
+    });
     api.spotlight.addCourseProvider(() =>
       (cache.courses || []).map((c) => ({ code: c.code || '', title: c.title || '', id: String(c.id || '') }))
     );

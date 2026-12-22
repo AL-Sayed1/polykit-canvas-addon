@@ -1,6 +1,6 @@
 # polykit-canvas-addon
 
-Official Canvas LMS addon for **PolyKit 4.0+**. Connects any Canvas LMS instance through PolyKit's standard LMS-agnostic addon hooks with a **Canvas-native layout** while keeping full feature parity with Moodle.
+Official Canvas LMS addon for **PolyKit 4.1+**. Connects any Canvas LMS instance through PolyKit's standard LMS-agnostic addon hooks with a **Canvas-native layout** while keeping full feature parity with Moodle.
 
 ## Features
 

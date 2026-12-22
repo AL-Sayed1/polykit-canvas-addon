@@ -166,6 +166,17 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
         };
       });
 
+      // File names of the first courses, for Spotlight's `materials:` and the materials AI tool.
+      const materials = [];
+      for (const c of normCourses.slice(0, 12)) {
+        const sections = await client.listCourseFilesForVault(c.id).catch(() => []);
+        for (const section of sections) {
+          for (const file of section.modules.flatMap((mod) => mod.files)) {
+            materials.push({ id: file.id, courseId: c.id, courseCode: c.code, section: section.name, name: file.filename, files: [file] });
+          }
+        }
+      }
+
       const payload = {
         syncedAt: new Date().toISOString(),
         courses: normCourses,
@@ -175,6 +186,7 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
         announcements: normAnnouncements,
         updates: [],
         teachers: [],
+        materials,
         todo: Array.isArray(todo) ? todo : [],
         plannerItems: Array.isArray(plannerItems) ? plannerItems : [],
         plannerNotes: Array.isArray(plannerNotes) ? plannerNotes : [],
