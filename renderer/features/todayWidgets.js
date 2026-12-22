@@ -75,7 +75,7 @@
             }
           }
           body.innerHTML = courses.length
-            ? `<div class="pk-list">${courses.slice(0, 12).map((c) => {
+            ? `<div class="pk-list">${courses.map((c) => {
                 const label = c.currentGrade || (c.currentScore !== null && c.currentScore !== undefined ? `${c.currentScore}%` : '—');
                 return `<button type="button" class="pk-row canvas-w-grade-row" data-cg-cid="${esc(c.id)}">
                   <span class="canvas-w-grade-left">

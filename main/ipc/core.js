@@ -2,6 +2,8 @@
 
 const { normalizeCanvasUrl, CANVAS_URL_HINT } = require('../services/canvasUrl');
 
+const COURSES_AT_ONCE = 4;
+
 function registerCoreIpc({ api, stateStore, client, webReview }) {
   api.ipc.handle('status', () => {
     const s = stateStore.get();
@@ -71,15 +73,23 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
         client.getConversations().catch(() => []),
       ]);
       const courseIds = (courses || []).map((c) => c.id).filter(Boolean);
+      // Every course, a few at a time: asking for all of them at once runs into Canvas's rate limit.
+      const readCourses = async () => {
+        const out = [];
+        for (let i = 0; i < courseIds.length; i += COURSES_AT_ONCE) {
+          out.push(...await Promise.all(courseIds.slice(i, i + COURSES_AT_ONCE).map(async (cid) => {
+            const [assignments, quizzes] = await Promise.all([
+              client.getAssignments(cid).catch(() => []),
+              client.getQuizzes(cid).catch(() => []),
+            ]);
+            return { cid, assignments, quizzes };
+          })));
+        }
+        return out;
+      };
       const [announcements, perCourse] = await Promise.all([
         client.getAnnouncements(courseIds).catch(() => []),
-        Promise.all(courseIds.slice(0, 20).map(async (cid) => {
-          const [assignments, quizzes] = await Promise.all([
-            client.getAssignments(cid).catch(() => []),
-            client.getQuizzes(cid).catch(() => []),
-          ]);
-          return { cid, assignments, quizzes };
-        })),
+        readCourses(),
       ]);
 
       const courseById = new Map((courses || []).map((c) => [String(c.id), c]));

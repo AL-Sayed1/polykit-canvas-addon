@@ -220,3 +220,38 @@ test('a sync lists the files of every course, not only the first twelve', async 
   assert.equal(cache.materials.length, 30);
   assert.equal(cache.materials.at(-1).courseCode, 'C30');
 });
+
+test('a sync reads the assignments and quizzes of every course, four courses at a time', async () => {
+  const { registerCoreIpc } = require('../main/ipc/core');
+  const handlers = {};
+  const written = {};
+  const courses = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, course_code: `C${i + 1}` }));
+  let running = 0;
+  let most = 0;
+  const known = {
+    isAuthenticated: true,
+    tokenExpired: false,
+    baseUrl: 'https://canvas.example',
+    getCourses: async () => courses,
+    getAssignments: async (id) => {
+      most = Math.max(most, ++running);
+      await new Promise((r) => setImmediate(r));
+      running -= 1;
+      return [{ id: id * 10, name: `Essay ${id}` }];
+    },
+    getQuizzes: async (id) => [{ id: id * 10, title: `Quiz ${id}` }],
+  };
+  const client = new Proxy(known, { get: (t, k) => (k in t ? t[k] : async () => []) });
+  registerCoreIpc({
+    api: { ipc: { handle: (name, fn) => { handlers[name] = fn; } }, data: { writeJson: (f, v) => { written[f] = v; }, readJson: (_f, fb) => fb, deleteFile() {} }, emit() {}, sharedData: { update() {} }, log: { info() {}, warn() {}, error() {} } },
+    stateStore: { get: () => ({ baseUrl: 'https://canvas.example', token: 't' }), save() {}, clear() {} },
+    client,
+    webReview: {},
+  });
+  const res = await handlers.sync({});
+  assert.equal(res.success, true, res.message);
+  const cache = written['coursework_cache.json'];
+  assert.equal(cache.assignments.length, 30);
+  assert.equal(cache.assessments.length, 30);
+  assert.equal(most, 4);
+});
