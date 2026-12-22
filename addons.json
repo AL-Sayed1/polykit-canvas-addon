@@ -31,7 +31,7 @@
         {
           "id": "shortcuts",
           "title": "Adds keyboard shortcuts",
-          "detail": "Open Canvas",
+          "detail": "Open Canvas, Canvas: Dashboard, Canvas: To Do, Canvas: Grades, Canvas: Inbox, Canvas: previous tab and 1 more",
           "tone": ""
         },
         {
@@ -42,6 +42,13 @@
         }
       ],
       "versions": [
+        {
+          "version": "1.1.0",
+          "polykit": "4.1.0",
+          "url": "https://github.com/AL-Sayed1/polykit-canvas-addon/releases/download/canvas-v1.1.0/canvas.pkaddon",
+          "sha256": "d6f439b3c8e3ea5eaf3b815b85993cb55bc4f2dc30c1015770f4ab0eb33a6e47",
+          "size": 593181
+        },
         {
           "version": "1.0.2",
           "polykit": "4.0.0",
