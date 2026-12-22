@@ -193,3 +193,30 @@ test('Canvas Today widgets register shelf-only (autoAdd: false)', () => {
   }
   delete globalThis.CanvasTodayWidgets;
 });
+
+test('a sync lists the files of every course, not only the first twelve', async () => {
+  const { registerCoreIpc } = require('../main/ipc/core');
+  const handlers = {};
+  const written = {};
+  const courses = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, course_code: `C${i + 1}` }));
+  const known = {
+    isAuthenticated: true,
+    tokenExpired: false,
+    baseUrl: 'https://canvas.example',
+    getCourses: async () => courses,
+    listCourseFilesForVault: async (id) => [{ name: 'Files', modules: [{ files: [{ id: `f${id}`, filename: `notes-${id}.pdf` }] }] }],
+  };
+  // Everything else the sync asks Canvas for comes back empty.
+  const client = new Proxy(known, { get: (t, k) => (k in t ? t[k] : async () => []) });
+  registerCoreIpc({
+    api: { ipc: { handle: (name, fn) => { handlers[name] = fn; } }, data: { writeJson: (f, v) => { written[f] = v; }, readJson: (_f, fb) => fb, deleteFile() {} }, emit() {}, sharedData: { update() {} }, log: { info() {}, warn() {}, error() {} } },
+    stateStore: { get: () => ({ baseUrl: 'https://canvas.example', token: 't' }), save() {}, clear() {} },
+    client,
+    webReview: {},
+  });
+  const res = await handlers.sync({});
+  assert.equal(res.success, true, res.message);
+  const cache = written['coursework_cache.json'];
+  assert.equal(cache.materials.length, 30);
+  assert.equal(cache.materials.at(-1).courseCode, 'C30');
+});

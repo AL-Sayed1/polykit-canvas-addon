@@ -437,10 +437,20 @@
       workspaceTab: true,
       role: 'coursework-hub',
       icon: HUB_ICON,
-      spotlight: ['Dashboard', 'Modules', 'Assignments', 'Quizzes', 'Grades', 'Files', 'Inbox'].map((t) => ({ label: `Canvas ${t}` })),
+      spotlight: ['Dashboard', 'Modules', 'Assignments', 'Quizzes', 'Grades', 'Files', 'Inbox'].map((t) => ({ label: `Canvas ${t}`, run: () => openSection(t.toLowerCase()) })),
       html: '<div class="canvas-shell"><div id="pk-canvas-top"></div><div class="canvas-body" id="pk-canvas-body"></div></div>',
       onShow: () => renderWorkspace(),
     });
+
+    // Whole-account pages, then pages that belong to a course (the open one, or the first).
+    const openSection = (name) => {
+      const inCourse = ['modules', 'assignments', 'quizzes', 'files'].includes(name);
+      const courseId = activeCourseId || cache.courses?.[0]?.id;
+      if (inCourse && courseId) return openCourse(courseId, name);
+      mode = ['grades', 'inbox', 'todo'].includes(name) ? name : 'dashboard';
+      api.views.show('canvas');
+      return renderWorkspace();
+    };
 
     // Sub-tab keys (addon.json `shortcuts`, live only on this page).
     const HUB_MODES = ['dashboard', 'todo', 'grades', 'inbox'];
@@ -454,13 +464,11 @@
 
     api.capabilities.provide('coursework-hub', {
       id: 'canvas',
+      label: 'Canvas',
       isConnected: () => Boolean(auth.authenticated),
-      showTab: (tab) => {
-        if (['dashboard', 'todo', 'grades', 'inbox'].includes(tab)) mode = tab;
-        else if (tab === 'announcements' && cache.courses?.[0]) return openCourse(cache.courses[0].id, 'announcements');
-        api.views.show('canvas');
-        renderWorkspace();
-      },
+      hasTab: (tab) => ['dashboard', 'todo', 'grades', 'inbox', 'announcements'].includes(tab),
+      // Every course's announcements are listed on the dashboard.
+      showTab: (tab) => openSection(tab),
       openItem: (item) => {
         if (item?.kind === 'courses' && item.id) return openCourse(String(item.id).replace(/^canvas:/, ''), 'modules');
         if (item?.courseId) return openCourse(item.courseId, item.kind === 'assessments' ? 'quizzes' : 'assignments');

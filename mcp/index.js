@@ -112,7 +112,7 @@ function register(opts) {
 
   registerTool(server, {
     name: 'polykit_canvas_materials',
-    description: 'Course files of the first 12 Canvas courses, as of the last sync (read-only, names and links only, no file contents). Actions: `list` (optional: course_id) and `search` (required: query, matched against file names; optional: course_id) → `{ materials: [{ id, courseId, courseCode, section, name, files }] }`. List actions take `offset` and `limit` (default 30, at most 100) and add `{ total, nextOffset }`; long text is cut.',
+    description: 'Course files of your Canvas courses, as of the last sync (read-only, names and links only, no file contents). Actions: `list` (optional: course_id) and `search` (required: query, matched against file names; optional: course_id) → `{ materials: [{ id, courseId, courseCode, section, name, files }] }`. List actions take `offset` and `limit` (default 30, at most 100) and add `{ total, nextOffset }`; long text is cut.',
     shape: {
       ...paged,
       course_id: z.string().optional().describe('Optional Canvas course id filter.'),

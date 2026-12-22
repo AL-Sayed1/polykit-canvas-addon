@@ -166,9 +166,9 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
         };
       });
 
-      // File names of the first courses, for Spotlight's `materials:` and the materials AI tool.
+      // File names of every course, for Spotlight's `materials:` and the materials AI tool. One course at a time.
       const materials = [];
-      for (const c of normCourses.slice(0, 12)) {
+      for (const c of normCourses) {
         const sections = await client.listCourseFilesForVault(c.id).catch(() => []);
         for (const section of sections) {
           for (const file of section.modules.flatMap((mod) => mod.files)) {
