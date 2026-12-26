@@ -5,11 +5,12 @@
 
   const HUB_ICON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>';
   const PULL_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>';
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  const { esc, day, dayTime, endOfDay, plural, showError, openWeb } = pkRoot.CanvasUi;
 
   pkRoot.PolyKitAddons.register('canvas', async (api) => {
     let auth = { authenticated: false, tokenExpired: false, baseUrl: '', userInfo: null };
-    let cache = { courses: [], assignments: [], assessments: [], grades: [], announcements: [], updates: [], messages: [], materials: [], todo: [], plannerNotes: [], calendarEvents: [] };
+    const emptyCache = () => ({ courses: [], assignments: [], assessments: [], grades: [], announcements: [], updates: [], messages: [], materials: [], todo: [], plannerNotes: [], calendarEvents: [] });
+    let cache = emptyCache();
     let mode = 'dashboard'; // 'dashboard' | 'todo' | 'grades' | 'inbox' | 'course'
     let activeCourseId = '';
     let activeCourseTab = 'modules';
@@ -52,7 +53,8 @@
       pkRoot.polykit.vault.onUpdated((payload) => {
         if (payload?.status) {
           vaultStatus = { courses: payload.status.courses || {}, files: payload.status.files || [] };
-          if (hubSection && !hubSection.classList.contains('hidden')) renderWorkspace();
+          if (mode === 'dashboard' || (mode === 'course' && activeCourseTab === 'files')) redrawIfIdle();
+          else if (mode === 'course') drawOfflineButton();
         }
       });
     }
@@ -71,14 +73,44 @@
         updateWebLink();
         api.status.refresh();
         api.render();
-        const synced = await api.invoke('sync').catch(() => null);
-        if (synced?.success && synced.data) {
-          cache = { ...cache, ...synced.data };
-          await todoSync?.reconcile?.(cache);
-        }
+        renderWorkspace();
+        const problem = await syncNow();
+        if (problem) api.toast(problem);
         renderWorkspace();
       },
     });
+
+    /** Asks Canvas for everything again. Answers what went wrong, or ''. */
+    const syncNow = async () => {
+      const res = await api.invoke('sync').catch((err) => ({ success: false, message: err?.message }));
+      if (!res?.success || !res.data) return res?.message || 'Canvas could not be synced.';
+      cache = { ...cache, ...res.data };
+      await todoSync?.reconcile?.(cache);
+      return res.partial ? res.message : '';
+    };
+
+    const isHubShown = () => Boolean(hubSection && !hubSection.classList.contains('hidden'));
+    /** True while something typed on the page would be lost by drawing it again. */
+    const hasDraft = () => [...(hubSection?.querySelectorAll('#pk-canvas-body textarea, #pk-canvas-body input:not([type="checkbox"]):not([type="radio"])') || [])]
+      .some((el) => el.value !== el.defaultValue);
+    /** For changes that arrive on their own: never while someone is writing. */
+    const redrawIfIdle = () => { if (isHubShown() && !hasDraft()) renderWorkspace(); };
+
+    /** The assignment or quiz with this id in the last sync. */
+    const findItem = (kind, id) => (cache[kind] || []).find((x) => String(x.id) === String(id));
+
+    /** Opens a course, assignment, quiz or announcement given as PolyKit's coursework data has it. */
+    const openItem = (item) => {
+      const id = String(item?.id ?? '').replace(/^canvas:/, '');
+      if (item?.kind === 'courses' && id) return openCourse(id, 'modules');
+      const kind = ['assessments', 'announcements'].includes(item?.kind) ? item.kind : 'assignments';
+      const courseId = item?.courseId || findItem(kind, id)?.courseId;
+      const tab = { assessments: 'quizzes', announcements: 'announcements', assignments: 'assignments' }[kind];
+      if (courseId) return openCourse(courseId, tab, id);
+      mode = 'dashboard';
+      api.views.show('canvas');
+      return renderWorkspace();
+    };
 
     const openQuizImport = (cid = '', quiz = null) => {
       if (!auth.authenticated) {
@@ -88,88 +120,94 @@
       return pkRoot.CanvasQuizImportModal?.open({ api, cache, preCourseId: cid, preQuiz: quiz });
     };
 
-    const renderCourseBody = async (mainEl, cid, tab) => {
+    /** Draws one course page. `itemId`: the assignment, quiz, topic or page (by its address) to open on it. */
+    const renderCourseBody = async (mainEl, cid, tab, itemId = '') => {
       const course = (cache.courses || []).find((c) => String(c.id) === String(cid)) || { id: cid, code: `C${cid}`, title: `Course ${cid}` };
       mainEl.innerHTML = '<div class="card"><p class="pk-muted-text">Loading…</p></div>';
+      /** What Canvas answered, or null after saying on the page why there is nothing. */
+      const ask = async (name, payload = { courseId: cid }) => {
+        const res = await api.invoke(name, payload).catch((err) => ({ success: false, message: err?.message }));
+        if (res?.success) return res.data ?? [];
+        showError(mainEl, res?.message, res?.forbidden ? null : () => renderCourseBody(mainEl, cid, tab, itemId));
+        return null;
+      };
       const handleRoute = (route) => {
-        if (!route) return;
-        if (route.kind === 'page') return openCourse(route.courseId || cid, 'pages', route.slug);
-        if (route.kind === 'assignment') return openCourse(route.courseId || cid, 'assignments');
-        if (route.kind === 'quiz') return openCourse(route.courseId || cid, 'quizzes');
-        if (route.kind === 'discussion') return openCourse(route.courseId || cid, 'discussions');
-        if (route.kind === 'file' && route.url) return pkRoot.polykit?.window?.openExternal?.(route.url);
+        const target = route?.courseId || cid;
+        switch (route?.kind) {
+          case 'course': return openCourse(target, 'modules');
+          case 'page': return openCourse(target, 'pages', route.slug);
+          case 'assignment': return openCourse(target, 'assignments', route.assignmentId);
+          case 'quiz': return openCourse(target, 'quizzes', route.quizId);
+          case 'discussion': return openCourse(target, 'discussions', route.topicId);
+          case 'file': return pkRoot.CanvasFilesView.openById({ api, fileId: route.fileId, courseId: target })
+            .then((opened) => { if (!opened) openWeb(route.url); });
+          default: return undefined;
+        }
+      };
+      const openPage = async (slug) => {
+        const p = await ask('page', { courseId: cid, slug });
+        if (!p) return;
+        await pkRoot.CanvasPagesView.renderReader({
+          container: mainEl, title: p.title || slug, html: p.sanitizedHtml || '', htmlUrl: p.html_url || '', api, onRoute: handleRoute,
+          onBack: () => renderCourseBody(mainEl, cid, 'pages'),
+        });
       };
 
       if (tab === 'modules') {
-        const res = await api.invoke('modules', { courseId: cid });
-        pkRoot.CanvasModulesView?.render({
+        const modules = await ask('modules');
+        if (!modules) return;
+        pkRoot.CanvasModulesView.render({
           container: mainEl,
-          modules: res?.data || [],
-          error: res?.success ? '' : (res?.message || 'Could not load modules.'),
+          modules,
+          canRead: (it) => Boolean(api.documents?.canOpen({ name: it.title })),
           onOpenItem: (it) => {
             if (it.type === 'Page' && it.page_url) return openCourse(cid, 'pages', it.page_url);
-            if (it.type === 'Assignment') return openCourse(cid, 'assignments');
-            if (it.type === 'Quiz') return openCourse(cid, 'quizzes');
-            if (it.type === 'Discussion') return openCourse(cid, 'discussions');
-            if (it.type === 'File' && it.content_id) return openCourse(cid, 'files');
-            if (it.external_url || it.html_url) pkRoot.polykit?.window?.openExternal?.(it.external_url || it.html_url);
+            if (it.type === 'Assignment') return openCourse(cid, 'assignments', it.content_id);
+            if (it.type === 'Quiz') return openCourse(cid, 'quizzes', it.content_id);
+            if (it.type === 'Discussion') return openCourse(cid, 'discussions', it.content_id);
+            if (it.type === 'File' && it.content_id) {
+              return pkRoot.CanvasFilesView.openById({ api, fileId: it.content_id, courseId: cid })
+                .then((opened) => { if (!opened) openCourse(cid, 'files'); });
+            }
+            return openWeb(it.external_url || it.html_url);
           },
         });
       } else if (tab === 'syllabus') {
-        const res = await api.invoke('syllabus', { courseId: cid });
-        await pkRoot.CanvasPagesView?.renderReader({ container: mainEl, title: 'Syllabus', html: res?.data?.sanitizedHtml || '', htmlUrl: `${course.url}/assignments/syllabus`, api, onRoute: handleRoute });
+        const page = await ask('syllabus');
+        if (page) await pkRoot.CanvasPagesView.renderReader({ container: mainEl, title: 'Syllabus', html: page.sanitizedHtml || '', htmlUrl: course.url ? `${course.url}/assignments/syllabus` : '', api, onRoute: handleRoute });
+      } else if (tab === 'pages' && itemId) {
+        await openPage(itemId);
       } else if (tab === 'pages') {
-        const res = await api.invoke('pages', { courseId: cid });
-        pkRoot.CanvasPagesView?.renderList({
-          container: mainEl,
-          pages: res?.data || [],
-          error: res?.success ? '' : (res?.message || 'Could not load pages.'),
-          onOpenPage: async (slug) => {
-            const p = await api.invoke('page', { courseId: cid, slug });
-            await pkRoot.CanvasPagesView?.renderReader({
-              container: mainEl,
-              title: p?.data?.title || slug,
-              html: p?.data?.sanitizedHtml || '',
-              htmlUrl: p?.data?.html_url || '',
-              api,
-              onBack: () => renderCourseBody(mainEl, cid, 'pages'),
-              onRoute: handleRoute,
-            });
-          },
-        });
+        const pages = await ask('pages');
+        if (pages) pkRoot.CanvasPagesView.renderList({ container: mainEl, pages, onOpenPage: openPage });
       } else if (tab === 'files') {
-        const [fo, fi] = await Promise.all([api.invoke('folders', { courseId: cid }), api.invoke('files', { courseId: cid })]);
+        const [folders, files] = await Promise.all([api.invoke('folders', { courseId: cid }).catch(() => null), ask('files')]);
+        if (!files) return;
         const vKey = `canvas:${String(cid).replace(/^canvas:/, '')}`;
-        const vEntry = vaultStatus.courses?.[vKey] || null;
-        const vFiles = (vaultStatus.files || []).filter((vf) => String(vf.courseId) === vKey);
-        pkRoot.CanvasFilesView?.render({
+        pkRoot.CanvasFilesView.render({
           container: mainEl,
           courseId: cid,
-          courseCode: course.code,
-          courseTitle: course.title,
-          folders: fo?.data || [],
-          files: fi?.data || [],
-          error: fi?.success ? '' : (fi?.message || 'Files unavailable.'),
-          vaultEntry: vEntry,
-          vaultFiles: vFiles,
+          folders: folders?.data || [],
+          files,
+          vaultEntry: vaultStatus.courses?.[vKey] || null,
+          vaultFiles: (vaultStatus.files || []).filter((vf) => String(vf.courseId) === vKey),
           api,
         });
       } else if (tab === 'assignments') {
-        const res = await api.invoke('assignmentGroups', { courseId: cid });
-        pkRoot.CanvasAssignmentsView?.render({ container: mainEl, courseId: cid, groups: res?.data || [], api });
+        const groups = await ask('assignmentGroups');
+        if (groups) pkRoot.CanvasAssignmentsView.render({ container: mainEl, courseId: cid, groups, openId: itemId, api, onRoute: handleRoute });
       } else if (tab === 'quizzes') {
-        const res = await api.invoke('quizzes', { courseId: cid });
-        pkRoot.CanvasQuizzesView?.render({ container: mainEl, courseId: cid, quizzes: res?.data || [], onPullQuiz: (c, q) => openQuizImport(c, q) });
+        const quizzes = await ask('quizzes');
+        if (quizzes) pkRoot.CanvasQuizzesView.render({ container: mainEl, courseId: cid, quizzes, openId: itemId, onPullQuiz: (c, q) => openQuizImport(c, q) });
       } else if (tab === 'grades') {
-        const res = await api.invoke('assignmentGroups', { courseId: cid });
-        pkRoot.CanvasGradesView?.renderCourseGrades({ container: mainEl, groups: res?.data || [] });
+        const groups = await ask('assignmentGroups');
+        if (groups) pkRoot.CanvasGradesView.renderCourseGrades({ container: mainEl, groups, weighted: Boolean(course.apply_assignment_group_weights) });
       } else if (tab === 'discussions' || tab === 'announcements') {
-        const res = await api.invoke('discussions', { courseId: cid });
-        const list = (res?.data || []).filter((d) => tab === 'announcements' ? d.is_announcement : !d.is_announcement);
-        pkRoot.CanvasDiscussionsView?.render({ container: mainEl, courseId: cid, topics: list, title: tab === 'announcements' ? 'Announcements' : 'Discussions', api });
+        const topics = await ask(tab);
+        if (topics) pkRoot.CanvasDiscussionsView.render({ container: mainEl, courseId: cid, topics, title: tab === 'announcements' ? 'Announcements' : 'Discussions', openId: itemId, api, onRoute: handleRoute });
       } else if (tab === 'people') {
-        const res = await api.invoke('people', { courseId: cid });
-        pkRoot.CanvasPeopleView?.render({ container: mainEl, people: res?.data || [], error: res?.success ? '' : (res?.message || 'People hidden by instructor.'), api });
+        const people = await ask('people');
+        if (people) pkRoot.CanvasPeopleView.render({ container: mainEl, people, api });
       }
     };
 
@@ -177,25 +215,31 @@
     const tabsByCourse = new Map();
     let renderSeq = 0; // a render that waited for Canvas gives up when a newer one has started
 
-    const openCourse = async (cid, tab = 'modules', pageSlug = '') => {
+    let pendingItem = ''; // what to open on the next draw of a course page
+
+    const openCourse = async (cid, tab = 'modules', itemId = '') => {
       mode = 'course';
       activeCourseId = String(cid);
       activeCourseTab = tab;
-      api.views.show('canvas');
-      await renderWorkspace(pageSlug);
+      pendingItem = String(itemId ?? '');
+      // Showing the page draws it, unless it was open already.
+      if (isHubShown()) await renderWorkspace();
+      else api.views.show('canvas');
     };
 
-    const renderWorkspace = async (initialPageSlug = '') => {
+    const renderWorkspace = async () => {
       const body = hubSection?.querySelector('#pk-canvas-body');
       const top = hubSection?.querySelector('#pk-canvas-top');
       if (!body || !top) return;
       const seq = ++renderSeq;
+      const itemId = pendingItem;
+      pendingItem = '';
 
       if (!auth.authenticated) {
         top.innerHTML = '';
-        body.innerHTML = `<div class="card canvas-stack" style="max-width:540px;margin:24px auto;">
-          <h2 style="margin:0">${auth.tokenExpired ? 'Reconnect Canvas LMS' : 'Connect your Canvas LMS'}</h2>
-          <p class="pk-muted-text">Browse courses in a Canvas-native layout (Modules, Assignment Groups, Files, What-If Grades), download files offline, and pull Classic &amp; New Quizzes into Study Hub.</p>
+        body.innerHTML = `<div class="card canvas-stack canvas-connect-card">
+          <h2 class="canvas-detail-title">${auth.tokenExpired ? 'Reconnect Canvas LMS' : 'Connect your Canvas LMS'}</h2>
+          <p class="pk-muted-text">${auth.tokenExpired ? 'Canvas no longer accepts your access token. Paste a new one to see your courses again; your offline files are still here.' : 'See your courses, deadlines and grades here, keep course files offline, and turn quizzes into Study Hub decks.'}</p>
           <div class="wrap-flex">
             <button type="button" class="btn btn-primary" id="canvas-empty-connect">${auth.tokenExpired ? 'Reconnect Canvas' : 'Connect Canvas'}</button>
             <button type="button" class="btn" id="canvas-empty-guide">How to get a token</button>
@@ -227,7 +271,7 @@
       top.querySelector('#canvas-course-picker')?.addEventListener('change', (e) => {
         if (e.target.value) openCourse(e.target.value, 'modules');
       });
-      top.querySelector('#canvas-btn-web')?.addEventListener('click', () => pkRoot.polykit?.window?.openExternal?.(auth.baseUrl));
+      top.querySelector('#canvas-btn-web')?.addEventListener('click', () => openWeb(auth.baseUrl));
 
       if (mode === 'dashboard') {
         pkRoot.CanvasDashboardView?.render({
@@ -241,16 +285,16 @@
       } else if (mode === 'todo') {
         const todoItems = Array.isArray(cache.todo) && cache.todo.length
           ? cache.todo
-          : (cache.assignments || []).filter((a) => a.status === 'pending' || a.status === 'overdue');
+          : [
+            ...(cache.assignments || []).filter((a) => a.status === 'pending').sort((a, b) => (a.dueAt || 1e15) - (b.dueAt || 1e15)),
+            ...(cache.assignments || []).filter((a) => a.status === 'overdue').sort((a, b) => b.dueAt - a.dueAt),
+          ];
         const notes = (Array.isArray(cache.plannerNotes) ? cache.plannerNotes : []).filter((n) => n?.workflow_state !== 'deleted');
         const syncCfg = todoSync?.getConfig?.() || { enabled: false };
         body.innerHTML = `<div class="canvas-stack canvas-todo-page">
           <div class="canvas-section-head">
             <strong>To Do &amp; Upcoming (${todoItems.length})</strong>
-            <div class="wrap-flex" style="gap:8px;align-items:center;">
-              <span class="pill ${syncCfg.enabled ? 'pill-submitted' : 'pill-neutral'} mono">${syncCfg.enabled ? 'Tasks sync ON' : 'Tasks sync OFF'}</span>
-              <button type="button" class="btn btn-ghost btn-sm" id="canvas-todo-sync-settings">Tasks Sync Settings</button>
-            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="canvas-todo-sync-settings">${syncCfg.enabled ? 'Copied to Tasks: On' : 'Copy to Tasks…'}</button>
           </div>
           ${todoItems.length ? todoItems.map((it) => {
             const isRaw = Boolean(it.assignment || it.quiz || it.ignore);
@@ -258,34 +302,37 @@
             const sub = isRaw ? (it.context_name || 'Canvas') : (it.courseCode || 'Canvas');
             const cid = isRaw ? (it.course_id || it.assignment?.course_id || it.quiz?.course_id || '') : (it.courseId || '');
             const ignoreUrl = isRaw ? (it.ignore || '') : '';
-            const tab = isRaw && it.type === 'quiz' ? 'quizzes' : 'assignments';
+            const quizId = isRaw ? (it.quiz?.id || it.assignment?.quiz_id || '') : (it.quiz_id || '');
+            const tab = quizId ? 'quizzes' : 'assignments';
+            const target = quizId || (isRaw ? it.assignment?.id : it.id) || '';
+            const due = isRaw ? (it.assignment?.due_at || it.quiz?.due_at || '') : it.dueAt;
             return `<div class="canvas-row">
-              <div><div class="mono" style="font-size:11px;color:var(--text-tertiary)">${esc(sub)}</div><strong>${esc(title)}</strong></div>
-              <div class="wrap-flex" style="gap:6px;">
+              <div class="canvas-row-text"><div class="canvas-rail-code mono">${esc(sub)}</div><strong>${esc(title)}</strong>${due ? `<div class="canvas-course-meta">${it.status === 'overdue' ? 'Missing, was due' : 'Due'} ${esc(dayTime(due))}</div>` : ''}</div>
+              <div class="wrap-flex canvas-row-actions">
                 ${ignoreUrl ? `<button type="button" class="btn btn-ghost btn-sm" data-todo-dismiss="${esc(ignoreUrl)}" title="Dismiss from Canvas To-Do (does not submit)">Dismiss</button>` : ''}
-                ${cid ? `<button type="button" class="btn btn-sm" data-todo-cid="${esc(cid)}" data-todo-tab="${tab}">Open</button>` : ''}
+                ${cid ? `<button type="button" class="btn btn-sm" data-todo-cid="${esc(cid)}" data-todo-tab="${tab}" data-todo-item="${esc(target)}">Open</button>` : ''}
               </div>
             </div>`;
-          }).join('') : '<div class="card"><p class="pk-muted-text">All caught up!</p></div>'}
-          <div class="canvas-section-head" style="margin-top:14px;">
+          }).join('') : '<div class="card"><p class="pk-muted-text">Nothing left to do on Canvas.</p></div>'}
+          <div class="canvas-section-head canvas-section-gap">
             <strong>Planner Notes (${notes.length})</strong>
           </div>
           <form class="canvas-planner-form" id="canvas-planner-create">
             <input type="text" class="input" name="title" placeholder="New personal planner note…" maxlength="200" required />
-            <input type="date" class="input" name="date" style="max-width:165px;" aria-label="Due date" />
+            <input type="date" class="input canvas-date-input" name="date" aria-label="Due date" />
             <button type="submit" class="btn btn-primary btn-sm">+ Add Note</button>
           </form>
           ${notes.length ? notes.map((n) => `<div class="canvas-row">
             <div>
               <strong>${esc(n.title || 'Note')}</strong>
-              ${n.todo_date ? `<div class="mono" style="font-size:11px;color:var(--text-tertiary)">${esc(new Date(n.todo_date).toLocaleDateString())}</div>` : ''}
+              ${n.todo_date ? `<div class="canvas-course-meta">${esc(day(n.todo_date))}</div>` : ''}
               ${n.details ? `<div class="canvas-course-meta">${esc(n.details)}</div>` : ''}
             </div>
             <button type="button" class="btn btn-ghost btn-sm" data-note-del="${esc(n.id)}" title="Delete planner note">Delete</button>
           </div>`).join('') : '<div class="card"><p class="pk-muted-text">No personal planner notes yet.</p></div>'}
         </div>`;
         body.querySelector('#canvas-todo-sync-settings')?.addEventListener('click', () => todoSync?.revealSettings?.());
-        body.querySelectorAll('[data-todo-cid]').forEach((b) => b.addEventListener('click', () => openCourse(b.dataset.todoCid, b.dataset.todoTab || 'assignments')));
+        body.querySelectorAll('[data-todo-cid]').forEach((b) => b.addEventListener('click', () => openCourse(b.dataset.todoCid, b.dataset.todoTab, b.dataset.todoItem)));
         body.querySelectorAll('[data-todo-dismiss]').forEach((b) => b.addEventListener('click', async () => {
           const ignoreUrl = b.dataset.todoDismiss;
           const res = await api.invoke('dismissTodo', { ignoreUrl }).catch((err) => ({ success: false, message: err?.message }));
@@ -303,7 +350,7 @@
           const title = String(fd.get('title') || '').trim();
           const date = String(fd.get('date') || '').trim();
           if (!title) return;
-          const res = await api.invoke('createPlannerNote', { title, todo_date: date ? `${date}T23:59:00Z` : '' }).catch((err) => ({ success: false, message: err?.message }));
+          const res = await api.invoke('createPlannerNote', { title, todo_date: endOfDay(date) }).catch((err) => ({ success: false, message: err?.message }));
           if (res?.success && res.data) {
             cache.plannerNotes = [res.data, ...(cache.plannerNotes || [])];
             await todoSync?.reconcile?.(cache);
@@ -313,6 +360,7 @@
         });
         body.querySelectorAll('[data-note-del]').forEach((b) => b.addEventListener('click', async () => {
           const id = b.dataset.noteDel;
+          if (!await api.ui.confirm({ title: 'Delete this planner note?', text: 'It is removed from Canvas too.', confirmLabel: 'Delete', danger: true })) return;
           const res = await api.invoke('deletePlannerNote', { id }).catch((err) => ({ success: false, message: err?.message }));
           if (res?.success) {
             cache.plannerNotes = (cache.plannerNotes || []).filter((n) => String(n.id) !== String(id));
@@ -324,14 +372,21 @@
       } else if (mode === 'grades') {
         pkRoot.CanvasGradesView?.renderOverview({ container: body, cache, openCourse });
       } else if (mode === 'inbox') {
-        const res = await api.invoke('conversations');
+        body.innerHTML = '<div class="card"><p class="pk-muted-text">Loading…</p></div>';
+        const res = await api.invoke('conversations').catch((err) => ({ success: false, message: err?.message }));
         if (seq !== renderSeq) return;
-        pkRoot.CanvasInboxView?.render({ container: body, conversations: res?.data || cache.messages || [], api });
+        pkRoot.CanvasInboxView.render({
+          container: body,
+          conversations: (res?.success && res.data) || cache.messages || [],
+          error: res?.success ? '' : (res?.message || 'Canvas did not answer.'),
+          api,
+          onRead: (id) => {
+            cache.messages = (cache.messages || []).map((m) => (String(m.id) === id ? { ...m, workflow_state: 'read', unreadCount: 0 } : m));
+            api.render();
+          },
+        });
       } else if (mode === 'course' && activeCourseId) {
         const course = courses.find((c) => String(c.id) === activeCourseId) || { id: activeCourseId, code: `C${activeCourseId}`, title: `Course ${activeCourseId}` };
-        const vKey = `canvas:${String(course.id).replace(/^canvas:/, '')}`;
-        const vEntry = vaultStatus.courses?.[vKey] || null;
-        const offlineBtnHtml = pkRoot.CanvasOfflineButton?.html ? pkRoot.CanvasOfflineButton.html(vEntry, vKey) : '';
         let courseTabs = tabsByCourse.get(activeCourseId);
         if (!courseTabs) {
           const res = await api.invoke('courseTabs', { courseId: activeCourseId }).catch(() => null);
@@ -354,7 +409,7 @@
                 <h2 class="canvas-ws-title">${esc(course.title)}</h2>
               </div>
               <div class="wrap-flex" style="gap:8px;align-items:center;">
-                ${offlineBtnHtml}
+                <span id="pk-canvas-offline-slot"></span>
                 ${course.url ? `<button type="button" class="btn btn-ghost btn-sm" id="canvas-ws-open-web">Open in Canvas &#8599;</button>` : ''}
               </div>
             </div>
@@ -374,41 +429,9 @@
             keys: { width: 'polykit_canvas_rail_w', collapsed: 'polykit_canvas_rail_collapsed' },
           });
         }
-        const offBtn = body.querySelector('#btn-canvas-ws-offline');
-        if (offBtn && pkRoot.CanvasOfflineButton?.wire) {
-          pkRoot.CanvasOfflineButton.wire(offBtn, {
-            entry: vEntry,
-            sync: async () => {
-              const r = await pkRoot.polykit?.vault?.syncCourse?.(vKey, course.code, true, course.title, 'canvas');
-              // vault.onUpdated draws the course again; this only says what happened.
-              api.toast(r?.success ? `Synced ${r.indexedFiles || 0} Canvas file(s) offline.` : (r?.message || 'Offline sync failed.'));
-            },
-            searchFiles: () => {
-              const q = `in:${course.code} files: `;
-              pkRoot.PolyKitFeatures?.get?.('spotlight')?.openSpotlight?.(q);
-            },
-            openFolder: () => {
-              if (vEntry?.courseDir) pkRoot.polykit?.vault?.openFolder?.(vEntry.courseDir);
-            },
-            remove: async () => {
-              const ok = await api.ui.confirm({
-                title: `Remove offline files for ${course.code}?`,
-                text: 'Downloaded Canvas files and Spotlight index entries for this course will be removed from this computer.',
-                confirmLabel: 'Remove files',
-                danger: true,
-              });
-              if (!ok) return;
-              const r = await pkRoot.polykit?.vault?.removeCourse?.(vKey);
-              if (r?.success) {
-                vaultStatus = { courses: r.courses || {}, files: r.files || [] };
-                api.toast(`Removed offline files for ${course.code}.`);
-                renderWorkspace();
-              }
-            },
-          });
-        }
+        drawOfflineButton();
         body.querySelector('#canvas-ws-back-dash')?.addEventListener('click', () => { mode = 'dashboard'; renderWorkspace(); });
-        body.querySelector('#canvas-ws-open-web')?.addEventListener('click', () => pkRoot.polykit?.window?.openExternal?.(course.url));
+        body.querySelector('#canvas-ws-open-web')?.addEventListener('click', () => openWeb(course.url));
         pkRoot.CanvasCourseRail?.render({
           container: body.querySelector('#pk-canvas-rail'),
           tabs: courseTabs,
@@ -417,17 +440,50 @@
         });
         const mainEl = body.querySelector('#pk-canvas-course-main');
         try {
-          await renderCourseBody(mainEl, activeCourseId, activeCourseTab);
+          await renderCourseBody(mainEl, activeCourseId, activeCourseTab, itemId);
         } catch (err) {
-          mainEl.innerHTML = `<div class="canvas-inline-alert" role="alert">${esc(err?.message || 'Canvas did not answer.')} Choose the tab again to retry.</div>`;
-          return;
-        }
-        if (initialPageSlug && activeCourseTab === 'pages') {
-          const p = await api.invoke('page', { courseId: activeCourseId, slug: initialPageSlug });
-          if (p?.success) await pkRoot.CanvasPagesView?.renderReader({ container: mainEl, title: p.data?.title, html: p.data?.sanitizedHtml, htmlUrl: p.data?.html_url, api, onBack: () => renderCourseBody(mainEl, activeCourseId, 'pages') });
+          showError(mainEl, err?.message, () => renderWorkspace());
         }
       }
     };
+
+    /** The Keep Offline button of the open course. Drawn on its own, so a finished download never redraws the page. */
+    function drawOfflineButton() {
+      const slot = hubSection?.querySelector('#pk-canvas-offline-slot');
+      if (!slot) return;
+      const course = (cache.courses || []).find((c) => String(c.id) === activeCourseId) || { id: activeCourseId, code: `C${activeCourseId}`, title: `Course ${activeCourseId}` };
+      const key = `canvas:${String(course.id).replace(/^canvas:/, '')}`;
+      const entry = vaultStatus.courses?.[key] || null;
+      slot.innerHTML = pkRoot.CanvasOfflineButton.html(entry, key);
+      pkRoot.CanvasOfflineButton.wire(slot.querySelector('#btn-canvas-ws-offline'), {
+        entry,
+        sync: async () => {
+          const r = await pkRoot.polykit?.vault?.syncCourse?.(key, course.code, true, course.title, 'canvas');
+          // vault.onUpdated draws the button again; this only says what happened.
+          api.toast(r?.success ? `${plural(r.indexedFiles || 0, 'Canvas file')} kept offline.` : (r?.message || 'Offline sync failed.'));
+        },
+        searchFiles: api.spotlight.open ? () => api.spotlight.open(`in:${course.code} files: `) : null,
+        openFolder: () => { if (entry?.courseDir) pkRoot.polykit?.vault?.openFolder?.(entry.courseDir); },
+        remove: async () => {
+          const ok = await api.ui.confirm({
+            title: `Remove offline files for ${course.code}?`,
+            text: 'The downloaded files of this course are deleted from this computer and leave Spotlight search. Canvas keeps them.',
+            confirmLabel: 'Remove Files',
+            danger: true,
+          });
+          if (!ok) return;
+          const r = await pkRoot.polykit?.vault?.removeCourse?.(key);
+          if (!r?.success) {
+            api.toast(r?.message || 'Could not remove the files.');
+            return;
+          }
+          vaultStatus = { courses: r.courses || {}, files: r.files || [] };
+          api.toast(`Removed offline files for ${course.code}.`);
+          drawOfflineButton();
+          if (activeCourseTab === 'files') renderWorkspace();
+        },
+      });
+    }
 
     hubSection = api.views.add({
       id: 'canvas',
@@ -469,26 +525,22 @@
       hasTab: (tab) => ['dashboard', 'todo', 'grades', 'inbox', 'announcements'].includes(tab),
       // Every course's announcements are listed on the dashboard.
       showTab: (tab) => openSection(tab),
-      openItem: (item) => {
-        if (item?.kind === 'courses' && item.id) return openCourse(String(item.id).replace(/^canvas:/, ''), 'modules');
-        if (item?.courseId) return openCourse(item.courseId, item.kind === 'assessments' ? 'quizzes' : 'assignments');
-        api.views.show('canvas');
-        renderWorkspace();
-      },
+      openItem,
       openConnect,
     });
+
+    /** Canvas lists a graded quiz as an assignment too. PolyKit gets it once, as a quiz. */
+    const plainAssignments = () => {
+      const quizzes = new Set((cache.assessments || []).map((q) => String(q.assignment_id || '')));
+      return (cache.assignments || []).filter((a) => !quizzes.has(String(a.id)));
+    };
 
     api.coursework.registerProvider({
       id: 'canvas',
       label: 'Canvas LMS',
       capabilities: ['courses', 'assignments', 'assessments', 'grades', 'announcements', 'messages', 'quizzes', 'materials'],
-      getData: (kind) => (Array.isArray(cache[kind]) ? cache[kind] : []),
-      openItem: (item) => {
-        if (item?.kind === 'courses' && item.id) return openCourse(String(item.id).replace(/^canvas:/, ''), 'modules');
-        if (item?.kind === 'announcements') return mode = 'dashboard', api.views.show('canvas'), renderWorkspace();
-        if (item?.courseId) return openCourse(item.courseId, item.kind === 'assessments' ? 'quizzes' : 'assignments');
-        api.views.show('canvas');
-      },
+      getData: (kind) => (kind === 'assignments' ? plainAssignments() : Array.isArray(cache[kind]) ? cache[kind] : []),
+      openItem,
     });
 
     api.accounts.register({
@@ -515,24 +567,35 @@
       onClick: () => (auth.authenticated ? api.views.show('canvas') : openConnect()),
     });
 
+    const courseOfEvent = (e) => (cache.courses || []).find((c) => `course_${c.id}` === e.context_code);
     api.calendar.addLayer({
       id: 'canvas',
       label: 'Canvas',
-      color: 'var(--accent)',
+      color: 'var(--course-c4)',
       items: () => [
-        ...(cache.assignments || []).filter((a) => a.dueAt).map((a) => ({
+        ...plainAssignments().filter((a) => a.dueAt).map((a) => ({
           start: new Date(a.dueAt * 1000),
           title: a.title,
-          sub: a.courseCode || 'Canvas Assignment',
-          url: a.url,
+          sub: a.courseCode || 'Canvas assignment',
           view: 'canvas',
+          coursework: { kind: 'assignments', id: a.id },
+          completed: a.status === 'submitted' || a.status === 'graded',
         })),
         ...(cache.assessments || []).filter((q) => q.closeAt).map((q) => ({
           start: new Date(q.closeAt * 1000),
           title: q.title,
-          sub: q.courseCode || 'Canvas Quiz',
-          url: q.url,
+          sub: q.courseCode || 'Canvas quiz',
           view: 'canvas',
+          coursework: { kind: 'assessments', id: q.id },
+          completed: q.status === 'submitted' || q.status === 'graded',
+        })),
+        ...(cache.calendarEvents || []).filter((e) => e.start_at && !e.hidden && e.workflow_state !== 'deleted').map((e) => ({
+          start: e.all_day && e.all_day_date ? e.all_day_date : new Date(e.start_at),
+          allDay: Boolean(e.all_day),
+          title: e.title,
+          sub: courseOfEvent(e)?.code || 'Canvas event',
+          location: e.location_name || '',
+          url: e.html_url || '',
         })),
       ],
     });
@@ -581,7 +644,7 @@
               label: item.title || item.code || 'Untitled',
               sub: item.courseCode || 'Canvas',
               badge: label,
-              action: () => (id === 'course' ? openCourse(item.id, 'modules') : openCourse(item.courseId, id === 'quiz' ? 'quizzes' : 'assignments')),
+              action: () => openItem({ kind: id === 'course' ? 'courses' : id === 'quiz' ? 'assessments' : 'assignments', id: item.id, courseId: item.courseId }),
             }));
         },
       });
@@ -662,16 +725,22 @@
     });
     api.sync.register(async () => {
       if (!auth.authenticated) return;
-      const res = await api.invoke('sync').catch(() => null);
-      if (res?.success && res.data) {
-        cache = { ...cache, ...res.data };
-        await todoSync?.reconcile?.(cache);
-      }
+      // PolyKit shows the message when the person pressed Refresh.
+      const problem = await syncNow();
+      if (problem) throw new Error(problem);
     });
 
     api.on('auth-changed', (next) => {
       tabsByCourse.clear();
+      const last = auth;
       auth = next || { authenticated: false, tokenExpired: false, baseUrl: '', userInfo: null };
+      // Signed out, or someone else signed in: the last account's courses go. An expired token keeps them.
+      const samePerson = last.baseUrl === auth.baseUrl && String(last.userInfo?.id ?? '') === String(auth.userInfo?.id ?? '');
+      if (!samePerson) {
+        cache = emptyCache();
+        mode = 'dashboard';
+        activeCourseId = '';
+      }
       updateWebLink();
       api.status.refresh();
       api.render();
@@ -683,6 +752,8 @@
         cache = { ...cache, ...next };
         todoSync?.reconcile?.(cache);
         api.render();
+        // Not a course or the Inbox: drawing those again closes the assignment or conversation being read.
+        if (mode !== 'course' && mode !== 'inbox') redrawIfIdle();
       }
     });
 

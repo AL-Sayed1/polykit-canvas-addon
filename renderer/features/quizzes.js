@@ -4,25 +4,26 @@
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-  function render({ container, courseId, quizzes = [], onPullQuiz }) {
+  function render({ container, courseId, quizzes = [], openId = '', onPullQuiz }) {
+    const { dayTime, plural } = pkRoot.CanvasUi;
     if (!quizzes.length) {
       container.innerHTML = '<div class="card"><p class="pk-muted-text">No quizzes published in this course yet.</p></div>';
       return;
     }
     container.innerHTML = `<div class="canvas-stack">${quizzes.map((q) => {
       const badge = q.engine === 'new' ? 'New Quiz' : (q.quiz_type === 'practice_quiz' ? 'Practice' : 'Classic Quiz');
-      const due = q.due_at ? `Due ${new Date(q.due_at).toLocaleDateString()}` : (q.lock_at ? `Closes ${new Date(q.lock_at).toLocaleDateString()}` : 'No close date');
-      return `<div class="canvas-row">
+      const due = q.due_at ? `Due ${dayTime(q.due_at)}` : (q.lock_at ? `Closes ${dayTime(q.lock_at)}` : 'No close date');
+      return `<div class="canvas-row" data-quiz-row="${esc(q.id)}">
         <div>
           <div style="display:flex;align-items:center;gap:6px;">
             <span class="pill ${q.engine === 'new' ? 'pill-accent' : 'pill-neutral'}">${esc(badge)}</span>
             <strong>${esc(q.title)}</strong>
           </div>
-          <div class="canvas-course-meta">${esc(due)}${q.question_count ? ` · ${q.question_count} questions` : ''}${q.points_possible ? ` · ${q.points_possible} pts` : ''}</div>
+          <div class="canvas-course-meta">${esc(due)}${q.question_count ? ` · ${esc(plural(q.question_count, 'question'))}` : ''}${q.points_possible ? ` · ${esc(plural(q.points_possible, 'point'))}` : ''}</div>
         </div>
         <div class="wrap-flex">
-          <button type="button" class="btn btn-primary btn-sm" data-pull-quiz="${esc(q.id)}">+ Pull to Study Hub</button>
-          ${q.html_url ? `<button type="button" class="btn btn-ghost btn-sm" data-ext-quiz="${esc(q.html_url)}">Open &#8599;</button>` : ''}
+          ${q.html_url ? `<button type="button" class="btn btn-sm" data-ext-quiz="${esc(q.html_url)}">Open in Canvas &#8599;</button>` : ''}
+          <button type="button" class="btn btn-sm" data-pull-quiz="${esc(q.id)}">+ Pull to Study Hub</button>
         </div>
       </div>`;
     }).join('')}</div>`;
@@ -33,8 +34,13 @@
       });
     });
     container.querySelectorAll('[data-ext-quiz]').forEach((btn) => {
-      btn.addEventListener('click', () => pkRoot.polykit?.window?.openExternal?.(btn.dataset.extQuiz));
+      btn.addEventListener('click', () => pkRoot.CanvasUi.openWeb(btn.dataset.extQuiz));
     });
+    const wanted = openId ? [...container.querySelectorAll('[data-quiz-row]')].find((row) => row.dataset.quizRow === String(openId)) : null;
+    if (wanted) {
+      wanted.classList.add('is-wanted');
+      wanted.scrollIntoView({ block: 'center' });
+    }
   }
 
   pkRoot.CanvasQuizzesView = { render };

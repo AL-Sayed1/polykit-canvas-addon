@@ -6,7 +6,7 @@ const { normalizeCanvasUrl, normalizeCanvasFileUrl, matchesCanvasFileUrl } = req
 const { setHtmlParser } = require('./services/canvasHtmlSanitizer');
 const { CanvasClient } = require('./services/canvasClient');
 const { createCanvasWebReview } = require('./services/canvasWebReview');
-const { registerCoreIpc } = require('./ipc/core');
+const { registerCoreIpc, signOut, markSubmitted } = require('./ipc/core');
 const { registerCoursesIpc } = require('./ipc/courses');
 const { registerAssignmentsIpc } = require('./ipc/assignments');
 const { registerQuizzesIpc } = require('./ipc/quizzes');
@@ -50,6 +50,16 @@ function createAddonStateStore(api) {
 
 let activeState = null;
 
+const isDone = (item) => item.status === 'submitted' || item.status === 'graded';
+
+/** "in 45 minutes", "in 5 hours", "in 2 days". */
+function inTime(hours) {
+  const say = (n, unit) => `in ${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (hours < 1) return say(Math.max(1, Math.round(hours * 60)), 'minute');
+  if (hours < 48) return say(Math.round(hours), 'hour');
+  return say(Math.round(hours / 24), 'day');
+}
+
 function activate(api) {
   if (api.html && typeof api.html.parse === 'function') setHtmlParser(api.html.parse);
 
@@ -87,19 +97,34 @@ function activate(api) {
   });
 
   // Scheduled deadline & announcement alerts via core DeadlineNotifier.
+  const quizAlert = (q, { nowSec, thresholdsHours }) => {
+    const close = Number(q.closeAt || 0);
+    if (!close || close <= nowSec || isDone(q)) return null;
+    const hoursLeft = (close - nowSec) / 3600;
+    const match = thresholdsHours.find((th) => hoursLeft <= th);
+    return match ? { key: `canvas:quiz:${q.id}:${match}`, title: `Quiz closes ${inTime(hoursLeft)}`, body: `${q.courseCode || 'Canvas'}: ${q.title}` } : null;
+  };
   api.notifier.addSource({
     id: 'assignments',
     check: async ({ nowSec, thresholdsHours }) => {
       if (!client.isAuthenticated) return [];
       const cached = api.data.readJson('coursework_cache.json', {}) || {};
       const out = [];
+      const quizzes = new Map((cached.assessments || []).filter((q) => q.assignment_id).map((q) => [String(q.assignment_id), q]));
       for (const a of Array.isArray(cached.assignments) ? cached.assignments : []) {
+        // A quiz that is an assignment too is the same alert from both sources, so PolyKit sends it once.
+        const quiz = quizzes.get(String(a.id));
+        if (quiz?.closeAt) {
+          const alert = quizAlert(quiz, { nowSec, thresholdsHours });
+          if (alert) out.push(alert);
+          continue;
+        }
         const due = Number(a.dueAt || 0);
-        if (!due || due <= nowSec || a.status === 'submitted' || a.status === 'graded') continue;
+        if (!due || due <= nowSec || isDone(a)) continue;
         const hoursLeft = (due - nowSec) / 3600;
         const match = thresholdsHours.find((th) => hoursLeft <= th);
         if (!match) continue;
-        out.push({ key: `canvas:assign:${a.id}:${match}`, title: `Due in ${hoursLeft.toFixed(1)}h`, body: `${a.courseCode || 'Canvas'}: ${a.title || a.name}` });
+        out.push({ key: `canvas:assign:${a.id}:${match}`, title: `Due ${inTime(hoursLeft)}`, body: `${a.courseCode || 'Canvas'}: ${a.title || a.name}` });
       }
       return out;
     },
@@ -107,19 +132,10 @@ function activate(api) {
 
   api.notifier.addSource({
     id: 'quizzes',
-    check: async ({ nowSec, thresholdsHours }) => {
+    check: async (when) => {
       if (!client.isAuthenticated) return [];
       const cached = api.data.readJson('coursework_cache.json', {}) || {};
-      const out = [];
-      for (const q of Array.isArray(cached.assessments) ? cached.assessments : []) {
-        const close = Number(q.closeAt || 0);
-        if (!close || close <= nowSec) continue;
-        const hoursLeft = (close - nowSec) / 3600;
-        const match = thresholdsHours.find((th) => hoursLeft <= th);
-        if (!match) continue;
-        out.push({ key: `canvas:quiz:${q.id}:${match}`, title: `Quiz closes in ${hoursLeft.toFixed(1)}h`, body: `${q.courseCode || 'Canvas'}: ${q.title}` });
-      }
-      return out;
+      return (Array.isArray(cached.assessments) ? cached.assessments : []).map((q) => quizAlert(q, when)).filter(Boolean);
     },
   });
 
@@ -145,18 +161,13 @@ function activate(api) {
 
   api.capabilities.provide('lms.canvas', { client, webReview });
 
-  api.onSignOut(() => {
-    stateStore.clear();
-    client.reloadConfig();
-    api.data.deleteFile('coursework_cache.json');
-    api.emit('auth-changed', { authenticated: false, tokenExpired: false, baseUrl: '', userInfo: null });
-  });
+  api.onSignOut(() => signOut({ api, stateStore, client, webReview }));
 
   registerCoreIpc({ api, stateStore, client, webReview });
   registerCoursesIpc({ api, client });
-  registerAssignmentsIpc({ api, client });
+  registerAssignmentsIpc({ api, client, onSubmitted: (id, submission) => markSubmitted(api, id, submission) });
   registerQuizzesIpc({ api, client, webReview });
-  registerSocialIpc({ api, client });
+  registerSocialIpc({ api, client, stateStore });
   registerPlannerIpc({ api, client });
 }
 

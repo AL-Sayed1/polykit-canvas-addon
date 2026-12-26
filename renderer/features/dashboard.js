@@ -3,12 +3,6 @@
   'use strict';
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const fmtDate = (isoOrSec) => {
-    if (!isoOrSec) return '';
-    const d = typeof isoOrSec === 'number' ? new Date(isoOrSec * 1000) : new Date(isoOrSec);
-    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  };
-
   const COURSE_COLORS = [
     'var(--course-c0, #e09132)', 'var(--course-c1, #58b2ba)', 'var(--course-c2, #6f9ceb)',
     'var(--course-c3, #9c88ff)', 'var(--course-c4, #e17055)', 'var(--course-c5, #47b881)',
@@ -23,12 +17,18 @@
 
   function render({ container, cache, vaultCourses = {}, openCourse, openQuizImport, openInbox }) {
     const courses = cache.courses || [];
+    const { day, soon } = pkRoot.CanvasUi;
     const upcoming = (cache.assignments || [])
-      .filter((a) => a.status === 'pending' || a.status === 'overdue')
-      .sort((a, b) => (a.dueAt || 1e15) - (b.dueAt || 1e15))
-      .slice(0, 8);
+      .filter((a) => a.status === 'pending')
+      .sort((a, b) => (a.dueAt || 1e15) - (b.dueAt || 1e15));
     const announcements = (cache.announcements || []).slice(0, 5);
-    const missing = (cache.assignments || []).filter((a) => a.status === 'overdue').slice(0, 5);
+    const missing = (cache.assignments || []).filter((a) => a.status === 'overdue').sort((a, b) => b.dueAt - a.dueAt);
+    /** One row of the side cards: the whole row is the button. */
+    const railRow = (item, tab, right = '') => `<button type="button" class="canvas-row is-link" data-open-course="${esc(item.courseId)}" data-open-tab="${tab}" data-open-item="${esc(item.id)}">
+          <span class="canvas-row-text"><span class="canvas-rail-code mono">${esc(item.courseCode)}</span><span class="canvas-rail-title">${esc(item.title)}</span></span>
+          ${right}
+        </button>`;
+    const more = (list, max) => (list.length > max ? `<p class="pk-muted-text">and ${list.length - max} more</p>` : '');
 
     const cardsHtml = courses.length
       ? `<div class="canvas-card-grid">${courses.map((c) => {
@@ -45,7 +45,7 @@
             </div>
             <div class="canvas-course-body">
               <button type="button" class="canvas-course-title" data-open-course="${esc(c.id)}" data-open-tab="modules">${esc(c.title)}</button>
-              <div class="canvas-course-meta">${esc(c.term || 'Active Course')}</div>
+              ${c.term ? `<div class="canvas-course-meta">${esc(c.term)}</div>` : ''}
             </div>
             <div class="canvas-course-quick">
               <button type="button" class="btn btn-ghost btn-xs" data-open-course="${esc(c.id)}" data-open-tab="modules">Modules</button>
@@ -55,25 +55,20 @@
             </div>
           </article>`;
         }).join('')}</div>`
-      : `<div class="card"><p class="pk-muted-text">No active Canvas courses synced yet. Press Sync to refresh.</p></div>`;
+      : `<div class="card"><p class="pk-muted-text">${cache.syncedAt ? 'Canvas lists no active courses for you.' : 'Your courses appear here after the first sync.'}</p></div>`;
 
     const railHtml = `<aside class="canvas-rail-stack">
       <div class="canvas-side-card">
         <div class="section-heading"><span>Coming Up</span><span class="pill pill-neutral mono">${upcoming.length}</span></div>
-        ${upcoming.length ? upcoming.map((a) => `<div class="canvas-row" data-open-course="${esc(a.courseId)}" data-open-tab="assignments">
-          <div><div class="mono" style="font-size:10.5px;color:var(--text-tertiary)">${esc(a.courseCode)}</div><div style="font-weight:600;font-size:12.5px">${esc(a.title)}</div></div>
-          <span class="mono" style="font-size:11px;color:var(--text-secondary)">${esc(fmtDate(a.dueAt) || 'No due')}</span>
-        </div>`).join('') : '<p class="pk-muted-text">Nothing due right now.</p>'}
+        ${upcoming.length ? upcoming.slice(0, 8).map((a) => railRow(a, 'assignments', `<span class="canvas-rail-when mono">${esc(soon(a.dueAt) || 'No date')}</span>`)).join('') + more(upcoming, 8) : '<p class="pk-muted-text">Nothing due right now.</p>'}
       </div>
       ${missing.length ? `<div class="canvas-side-card">
-        <div class="section-heading"><span>Missing / Overdue</span><span class="pill pill-warning mono">${missing.length}</span></div>
-        ${missing.map((a) => `<div class="canvas-row" data-open-course="${esc(a.courseId)}" data-open-tab="assignments"><strong>${esc(a.title)}</strong><span class="pill pill-warning">Past due</span></div>`).join('')}
+        <div class="section-heading"><span>Missing</span><span class="pill pill-warning mono">${missing.length}</span></div>
+        ${missing.slice(0, 5).map((a) => railRow(a, 'assignments', `<span class="canvas-rail-when mono">${esc(soon(a.dueAt))}</span>`)).join('')}${more(missing, 5)}
       </div>` : ''}
       <div class="canvas-side-card">
         <div class="section-heading"><span>Announcements</span></div>
-        ${announcements.length ? announcements.map((a) => `<div class="canvas-row" data-open-course="${esc(a.courseId)}" data-open-tab="announcements">
-          <div><div class="mono" style="font-size:10.5px;color:var(--text-tertiary)">${esc(a.courseCode)}</div><div style="font-weight:600;font-size:12.5px">${esc(a.title)}</div></div>
-        </div>`).join('') : '<p class="pk-muted-text">No recent announcements.</p>'}
+        ${announcements.length ? announcements.map((a) => railRow(a, 'announcements', `<span class="canvas-rail-when mono">${esc(day(a.postedAt))}</span>`)).join('') : '<p class="pk-muted-text">No recent announcements.</p>'}
       </div>
       <div class="canvas-side-card">
         <div class="section-heading"><span>Quick Actions</span></div>
@@ -84,7 +79,7 @@
 
     container.innerHTML = `<div class="canvas-dash-grid"><div>${cardsHtml}</div>${railHtml}</div>`;
     container.querySelectorAll('[data-open-course]').forEach((el) => {
-      el.addEventListener('click', () => openCourse(el.dataset.openCourse, el.dataset.openTab || 'modules'));
+      el.addEventListener('click', () => openCourse(el.dataset.openCourse, el.dataset.openTab || 'modules', el.dataset.openItem || ''));
     });
     // The rest of a course card opens its modules too; the title button is what the keyboard reaches.
     container.querySelectorAll('.canvas-course-card').forEach((card) => {

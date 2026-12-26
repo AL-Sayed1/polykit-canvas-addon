@@ -11,6 +11,8 @@ const { normalizeCanvasUrl, isSameOrigin, normalizeCanvasFileUrl } = require('./
 const MAX_PAGES_DEFAULT = 50;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
+const REQUEST_TIMEOUT_MS = 30000;
+const UPLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 const ALLOWED_IMAGE_MIME = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/svg+xml']);
 
 function parseNextLink(linkHeader) {
@@ -47,12 +49,50 @@ function createCanvasError(message, { status = 0, code = 'CANVAS_ERROR', tokenEx
   return err;
 }
 
+/** What Canvas says went wrong, out of the few shapes its error answers take. */
+function canvasReason(text) {
+  let json = null;
+  try { json = JSON.parse(text); } catch { return ''; }
+  const errors = json?.errors;
+  const found = [];
+  const collect = (v) => {
+    if (typeof v === 'string') found.push(v);
+    else if (Array.isArray(v)) v.forEach(collect);
+    else if (v && typeof v === 'object') {
+      if (typeof v.message === 'string') found.push(v.message);
+      else Object.values(v).forEach(collect);
+    }
+  };
+  collect(errors ?? json?.message ?? json?.error);
+  return found.map((m) => m.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 3).join(' ').slice(0, 240);
+}
+
+/** Canvas answers 401 both for a bad token and for a page this person may not see. Only the first signs you out. */
+function isTokenRejected(headers, text) {
+  let status = '';
+  try { status = String(JSON.parse(text)?.status || ''); } catch { /* not JSON */ }
+  if (status === 'unauthorized') return false;
+  if (headers?.get?.('www-authenticate') || status === 'unauthenticated') return true;
+  return !/not authorized|unauthorized/i.test(canvasReason(text));
+}
+
+/** True when Canvas answered that this part of a course is closed to this person, not when it could not be reached. */
+function isClosedToUser(err) {
+  return !err?.tokenExpired && (Boolean(err?.forbidden) || err?.status === 403 || err?.status === 404);
+}
+
+function withTimeout(signal, ms) {
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
 class CanvasClient {
   constructor({ store, fetchImpl = null, minSpacingMs = 100 } = {}) {
     this.store = store;
     this._fetch = fetchImpl || ((...args) => globalThis.fetch(...args));
     this.minSpacingMs = Math.max(0, Number(minSpacingMs) || 0);
-    this._lastReqAt = 0;
+    this._nextReqAt = 0;
+    this._turn = Promise.resolve();
     this._remaining = 600;
     this._newQuizzesAvailable = null; // null = unprobed, true/false = cached
     this.tokenExpired = false;
@@ -87,12 +127,28 @@ class CanvasClient {
     };
   }
 
-  async _pace() {
-    const now = Date.now();
-    const extra = this._remaining < 50 ? 600 : 0;
-    const wait = this.minSpacingMs + extra - (now - this._lastReqAt);
-    if (wait > 0) await sleep(wait);
-    this._lastReqAt = Date.now();
+  /** Requests started together go out one after another. Each gap counts from the request before it, so a busy computer sends no burst. */
+  _pace() {
+    this._turn = this._turn.then(async () => {
+      const wait = this._nextReqAt - Date.now();
+      if (wait > 0) await sleep(wait);
+      this._nextReqAt = Date.now() + this.minSpacingMs + (this._remaining < 50 ? 600 : 0);
+    });
+    return this._turn;
+  }
+
+  /** fetch() with a time limit and an error a student can act on. */
+  async _send(url, init, { signal = null, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+    try {
+      return await this._fetch(url, { ...init, signal: withTimeout(signal, timeoutMs) });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      const slow = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+      throw createCanvasError(
+        slow ? 'Canvas took too long to answer. Try again in a moment.' : 'Could not reach Canvas. Check your internet connection and the site address.',
+        { code: slow ? 'TIMEOUT' : 'OFFLINE' }
+      );
+    }
   }
 
   async request(pathOrUrl, { method = 'GET', body = null, headers = {}, signal = null, raw = false, retries = 2 } = {}) {
@@ -111,7 +167,7 @@ class CanvasClient {
         ...this.getAuthHeaders(url),
         ...headers,
       };
-      const init = { method, headers: reqHeaders, signal: signal || undefined };
+      const init = { method, headers: reqHeaders };
       if (body !== null && body !== undefined) {
         if (typeof body === 'string' || body instanceof Uint8Array || (typeof FormData !== 'undefined' && body instanceof FormData)) {
           init.body = body;
@@ -121,13 +177,14 @@ class CanvasClient {
         }
       }
 
-      const res = await this._fetch(url, init);
+      const res = await this._send(url, init, { signal });
       const rem = res.headers?.get?.('x-rate-limit-remaining');
       if (rem !== null && rem !== undefined && Number.isFinite(Number(rem))) {
         this._remaining = Number(rem);
       }
 
-      if (res.status === 401) {
+      const text = raw && res.ok ? '' : await res.text();
+      if (res.status === 401 && isTokenRejected(res.headers, text)) {
         this.tokenExpired = true;
         throw createCanvasError('Your Canvas access token is invalid or expired. Please reconnect in Settings → Accounts.', {
           status: 401,
@@ -137,7 +194,6 @@ class CanvasClient {
       }
 
       const isRateLimit403 = res.status === 403 && this._remaining <= 0;
-      const text = raw ? '' : await res.text();
       const looksRateLimited = isRateLimit403 || res.status === 429 || (res.status === 403 && /rate limit/i.test(text));
       if (looksRateLimited) {
         if (attempt < retries) {
@@ -152,20 +208,21 @@ class CanvasClient {
         });
       }
 
-      if (res.status === 403) {
+      if (res.status === 403 || res.status === 401) {
         throw createCanvasError('Canvas denied access to this item (it may be hidden or locked by your instructor).', {
-          status: 403,
+          status: res.status,
           code: 'FORBIDDEN',
           forbidden: true,
         });
       }
 
       if (res.status === 404) {
-        throw createCanvasError(`Not found on Canvas: ${pathOrUrl}`, { status: 404, code: 'NOT_FOUND' });
+        throw createCanvasError('Canvas has nothing here: it was removed, or it is not open to you.', { status: 404, code: 'NOT_FOUND' });
       }
 
       if (!res.ok) {
-        throw createCanvasError(`Canvas HTTP ${res.status}: ${text.slice(0, 200)}`, { status: res.status });
+        const why = canvasReason(text);
+        throw createCanvasError(why ? `Canvas: ${why}` : `Canvas had a problem answering (HTTP ${res.status}). Try again later.`, { status: res.status });
       }
 
       if (raw) return res;
@@ -206,7 +263,7 @@ class CanvasClient {
     let headers = { ...this.getAuthHeaders(currentUrl) };
     let res = null;
     for (let hop = 0; hop <= 5; hop += 1) {
-      res = await this._fetch(currentUrl, { method: 'GET', headers, redirect: 'manual', signal: signal || undefined });
+      res = await this._send(currentUrl, { method: 'GET', headers, redirect: 'manual' }, { signal });
       if (!REDIRECT_STATUSES.has(res.status)) break;
       const loc = res.headers?.get?.('location');
       if (!loc) break;
@@ -273,8 +330,12 @@ class CanvasClient {
   getDiscussions(courseId) {
     return this.fetchAllPages(`/api/v1/courses/${courseId}/discussion_topics`);
   }
+  /** Canvas leaves announcements out of a course's discussions unless they are asked for. */
+  getCourseAnnouncements(courseId) {
+    return this.fetchAllPages(`/api/v1/courses/${courseId}/discussion_topics?only_announcements=true`);
+  }
   getDiscussionView(courseId, topicId) {
-    return this.request(`/api/v1/courses/${courseId}/discussion_topics/${topicId}/view`).then((r) => r.json);
+    return this.request(`/api/v1/courses/${courseId}/discussion_topics/${topicId}/view?include_new_entries=1`).then((r) => r.json);
   }
   getAnnouncements(courseIds = []) {
     if (!courseIds.length) return Promise.resolve([]);
@@ -295,11 +356,6 @@ class CanvasClient {
   }
   getTodo() {
     return this.fetchAllPages('/api/v1/users/self/todo');
-  }
-  getPlannerItems() {
-    const start = new Date(Date.now() - 7 * 86400000).toISOString();
-    const end = new Date(Date.now() + 60 * 86400000).toISOString();
-    return this.fetchAllPages(`/api/v1/planner/items?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`);
   }
   getPlannerNotes() {
     return this.fetchAllPages('/api/v1/planner_notes');
@@ -362,20 +418,37 @@ class CanvasClient {
     }
     return this.request(`${parsed.pathname}${parsed.search}`, { method: 'DELETE' }).then((r) => r.json);
   }
-  getCalendarEvents() {
+  /** The person's own events and those of their courses. Canvas takes ten calendars per request. */
+  async getCalendarEvents(courseIds = []) {
     const start = new Date(Date.now() - 14 * 86400000).toISOString();
     const end = new Date(Date.now() + 90 * 86400000).toISOString();
-    return this.fetchAllPages(`/api/v1/calendar_events?type=event&start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`);
+    const base = `/api/v1/calendar_events?type=event&start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`;
+    const eventsOf = async (ids) => {
+      try {
+        return await this.fetchAllPages(base + ids.map((id) => `&context_codes[]=course_${encodeURIComponent(id)}`).join(''));
+      } catch (err) {
+        if (!isClosedToUser(err)) throw err;
+        // Canvas refuses the whole request when one of its courses is closed: ask for each course on its own.
+        const out = [];
+        if (ids.length > 1) for (const id of ids) out.push(...await eventsOf([id]));
+        return out;
+      }
+    };
+    const out = [...await this.fetchAllPages(base)];
+    for (let i = 0; i < courseIds.length; i += 10) out.push(...await eventsOf(courseIds.slice(i, i + 10)));
+    return out;
   }
 
   // ---- Quizzes (Classic + New Quizzes detection & graceful fallback) ----
-  async getQuizzes(courseId) {
+  /** `courseAssignments`: the course's assignments when the caller has them already, which saves a request. */
+  async getQuizzes(courseId, courseAssignments = null) {
+    const orNone = (err) => {
+      if (isClosedToUser(err)) return [];
+      throw err;
+    };
     const [classic, assignments] = await Promise.all([
-      this.fetchAllPages(`/api/v1/courses/${courseId}/quizzes`).catch((err) => {
-        if (err.forbidden || err.status === 404) return [];
-        throw err;
-      }),
-      this.fetchAllPages(`/api/v1/courses/${courseId}/assignments`).catch(() => []),
+      this.fetchAllPages(`/api/v1/courses/${courseId}/quizzes`).catch(orNone),
+      courseAssignments || this.fetchAllPages(`/api/v1/courses/${courseId}/assignments`).catch(orNone),
     ]);
     const list = (Array.isArray(classic) ? classic : []).map((q) => ({ ...q, engine: 'classic' }));
     const seenAssign = new Set(list.map((q) => String(q.assignment_id || '')));
@@ -413,26 +486,36 @@ class CanvasClient {
   }
 
   async getNewQuizItems(courseId, assignmentId) {
-    if (this._newQuizzesAvailable === false) return { available: false, items: [] };
+    const reason = 'This Canvas site does not let students read New Quizzes questions.';
+    if (this._newQuizzesAvailable === false) return { available: false, items: [], reason };
     try {
       const items = await this.fetchAllPages(`/api/quiz/v1/courses/${courseId}/quizzes/${assignmentId}/items`);
       this._newQuizzesAvailable = true;
       return { available: true, items: Array.isArray(items) ? items : [] };
     } catch (err) {
-      if (err.status === 404 || err.status === 403 || err.status === 501) {
-        this._newQuizzesAvailable = false;
-        return { available: false, items: [], reason: 'New Quizzes API is not installed on this Canvas server.' };
+      if (isClosedToUser(err) || err.status === 501) {
+        // 404 and 501 mean the whole API is missing; a refusal is about this one quiz.
+        if (!err.forbidden) this._newQuizzesAvailable = false;
+        return { available: false, items: [], reason };
       }
       throw err;
     }
   }
 
   // ---- OfflineVault Adapter ----
-  async listCourseFilesForVault(courseId) {
+  /**
+   * Every file of a course. A part the course hides counts as empty; when Canvas cannot be reached this throws,
+   * because PolyKit removes the offline copy of any file missing from a finished list.
+   */
+  async listCourseFilesForVault(courseId, { assignments: known = null } = {}) {
     const rawId = String(courseId || '').replace(/^canvas:/, '');
+    const orNone = (err) => {
+      if (isClosedToUser(err)) return [];
+      throw err;
+    };
     const [folders, files] = await Promise.all([
-      this.getFolders(rawId).catch(() => []),
-      this.getFiles(rawId).catch(() => []),
+      this.getFolders(rawId).catch(orNone),
+      this.getFiles(rawId).catch(orNone),
     ]);
     const folderName = new Map((folders || []).map((f) => [String(f.id), f.full_name || f.name || 'Course Files']));
     const bySection = new Map();
@@ -464,7 +547,7 @@ class CanvasClient {
     }
 
     // Fallback/augment: Module File items (works even when instructors hide the Files tab -> 403).
-    const modules = await this.getModules(rawId).catch(() => []);
+    const modules = await this.getModules(rawId).catch(orNone);
     for (const mod of modules || []) {
       const secName = mod.name || 'Modules';
       for (const item of mod.items || []) {
@@ -473,14 +556,14 @@ class CanvasClient {
         try {
           const r = await this.request(`/api/v1/files/${item.content_id}`);
           if (r?.json) addFile(secName, r.json);
-        } catch {
-          // skip inaccessible/locked module file
+        } catch (err) {
+          orNone(err); // a locked or removed file is skipped
         }
       }
     }
 
     // Fallback/augment: Assignment attachments[].
-    const assignments = await this.getAssignments(rawId).catch(() => []);
+    const assignments = known || await this.getAssignments(rawId).catch(orNone);
     for (const a of assignments || []) {
       for (const att of Array.isArray(a.attachments) ? a.attachments : []) {
         addFile('Assignments', att);
@@ -493,6 +576,42 @@ class CanvasClient {
     }));
   }
 
+  /** Canvas's three-step upload. Returns the new file's id. */
+  async _uploadSubmissionFile({ courseId, assignmentId, filePath }) {
+    const name = path.basename(filePath);
+    const failed = (why) => createCanvasError(`"${name}" could not be uploaded${why ? ` (${why})` : ''}. Nothing was submitted.`);
+    let blob;
+    try {
+      blob = await fs.openAsBlob(filePath);
+    } catch {
+      throw failed('the file is gone or cannot be read');
+    }
+    const slot = await this.request(`/api/v1/courses/${courseId}/assignments/${assignmentId}/submissions/self/files`, {
+      method: 'POST',
+      body: { name, size: blob.size },
+    });
+    const uploadUrl = slot.json?.upload_url;
+    if (!uploadUrl) throw failed('Canvas gave no upload address');
+    const form = new FormData();
+    for (const [k, v] of Object.entries(slot.json?.upload_params || {})) form.append(k, String(v));
+    form.append('file', blob, name);
+    // The upload address may be another company's storage, so it never gets the Canvas token.
+    const upRes = await this._send(uploadUrl, { method: 'POST', body: form, redirect: 'manual' }, { timeoutMs: UPLOAD_TIMEOUT_MS });
+    const redirected = REDIRECT_STATUSES.has(upRes.status);
+    if (!redirected && !upRes.ok) throw failed(`HTTP ${upRes.status}`);
+    let done = await upRes.json().catch(() => null);
+    const next = upRes.headers?.get?.('location') || done?.location || '';
+    if (!done?.id && next) {
+      // Step 3: Canvas records the file when this address is opened.
+      const confirmUrl = new URL(next, uploadUrl).href;
+      done = isSameOrigin(confirmUrl, this.baseUrl)
+        ? (await this.request(confirmUrl)).json
+        : await this._send(confirmUrl, { method: 'GET' }).then((r) => r.json()).catch(() => null);
+    }
+    if (!done?.id) throw failed('Canvas did not confirm it');
+    return done.id;
+  }
+
   // ---- Guarded Write Methods (Desktop UI only; confirm === true REQUIRED for submissions) ----
   async submitAssignment({ courseId, assignmentId, submissionType, body = '', url = '', filePaths = [], confirm = false } = {}) {
     if (confirm !== true) {
@@ -500,33 +619,17 @@ class CanvasClient {
     }
     const submission = { submission_type: submissionType };
     if (submissionType === 'online_text_entry') {
-      submission.body = String(body || '');
+      submission.body = String(body || '').trim();
+      if (!submission.body) throw createCanvasError('Write your response before submitting.');
     } else if (submissionType === 'online_url') {
-      submission.url = String(url || '');
+      submission.url = String(url || '').trim();
+      if (!/^https?:\/\/[^\s/]+/i.test(submission.url)) throw createCanvasError('Enter the full web address, starting with https://.');
     } else if (submissionType === 'online_upload') {
-      const fileIds = [];
-      for (const fp of Array.isArray(filePaths) ? filePaths : []) {
-        const stat = fs.statSync(fp);
-        const name = path.basename(fp);
-        const slot = await this.request(`/api/v1/courses/${courseId}/assignments/${assignmentId}/submissions/self/files`, {
-          method: 'POST',
-          body: { name, size: stat.size },
-        });
-        const uploadUrl = slot.json?.upload_url;
-        const uploadParams = slot.json?.upload_params || {};
-        if (!uploadUrl) throw createCanvasError('Canvas did not return an upload URL.');
-        const form = new FormData();
-        for (const [k, v] of Object.entries(uploadParams)) form.append(k, String(v));
-        const bytes = fs.readFileSync(fp);
-        form.append('file', new Blob([bytes]), name);
-        // Step 2 upload goes to upload_url (may be S3 — do NOT attach Canvas Authorization header!).
-        const upRes = await this._fetch(uploadUrl, { method: 'POST', body: form });
-        if (!upRes.ok) throw createCanvasError(`File upload failed (HTTP ${upRes.status}).`);
-        const upJson = await upRes.json().catch(() => null);
-        if (upJson?.id) fileIds.push(upJson.id);
-      }
-      if (!fileIds.length) throw createCanvasError('No files were uploaded.');
-      submission.file_ids = fileIds;
+      const paths = Array.isArray(filePaths) ? filePaths : [];
+      if (!paths.length) throw createCanvasError('Choose at least one file to submit.');
+      // All files or none: one that fails to upload stops the submission.
+      submission.file_ids = [];
+      for (const fp of paths) submission.file_ids.push(await this._uploadSubmissionFile({ courseId, assignmentId, filePath: fp }));
     } else {
       throw createCanvasError(`Unsupported submission type: ${submissionType}`);
     }
@@ -558,4 +661,5 @@ module.exports = {
   parseNextLink,
   sniffImageMime,
   createCanvasError,
+  isClosedToUser,
 };

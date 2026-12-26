@@ -184,8 +184,21 @@ function sanitizeCanvasHtml(rawHtml, { baseUrl = '', parse = null, inlineImages 
   return root.html() || '';
 }
 
+const NAMED = {
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+  lsquo: '\u2018', rsquo: '\u2019', ldquo: '\u201c', rdquo: '\u201d', ndash: '\u2013', mdash: '\u2014', hellip: '\u2026', bull: '\u2022',
+};
+
+/** The words of a piece of HTML. The result is plain text: escape it before it goes on a page. */
 function stripHtml(raw) {
-  return String(raw || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
+  const fromCode = (whole, code) => (code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole);
+  return String(raw || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (m, hex) => fromCode(m, parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (m, dec) => fromCode(m, Number(dec)))
+    .replace(/&([a-z]+);/gi, (m, name) => NAMED[name.toLowerCase()] ?? m)
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 module.exports = { setHtmlParser, sanitizeCanvasHtml, stripHtml, safeUrl };

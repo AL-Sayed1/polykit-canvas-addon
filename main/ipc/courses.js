@@ -31,17 +31,19 @@ function registerCoursesIpc({ api, client }) {
   }));
   api.ipc.handle('folders', safe(({ courseId }) => client.getFolders(courseId)));
   api.ipc.handle('files', safe(({ courseId }) => client.getFiles(courseId)));
+  api.ipc.handle('fileInfo', safe(async ({ fileId }) => (await client.request(`/api/v1/files/${encodeURIComponent(fileId)}`)).json));
   api.ipc.handle('filePublicUrl', safe(({ fileId }) => client.getFilePublicUrl(fileId)));
   api.ipc.handle('downloadFile', async ({ fileId, fileUrl, filename } = {}) => {
     try {
       let targetUrl = String(fileUrl || '').trim();
-      let safeName = String(filename || 'download').trim();
+      let safeName = String(filename || '').trim();
       if (!targetUrl && fileId) {
         const meta = await client.request(`/api/v1/files/${fileId}`);
         targetUrl = meta?.json?.url || '';
         safeName = safeName || meta?.json?.display_name || meta?.json?.filename || `file-${fileId}`;
       }
-      if (!targetUrl) return { success: false, message: 'No download URL available for this file.' };
+      safeName = safeName || 'download';
+      if (!targetUrl) return { success: false, message: 'Canvas has not opened this file for download.' };
       if (!api.downloads?.available?.() || typeof api.downloads.saveWithDialog !== 'function') {
         const pub = fileId ? await client.getFilePublicUrl(fileId).catch(() => targetUrl) : targetUrl;
         return { success: true, fallbackUrl: pub };
@@ -58,13 +60,14 @@ function registerCoursesIpc({ api, client }) {
   api.ipc.handle('previewFile', async ({ fileId, fileUrl, filename, courseId } = {}) => {
     try {
       let targetUrl = String(fileUrl || '').trim();
-      let safeName = String(filename || 'document').trim();
+      let safeName = String(filename || '').trim();
       if (!targetUrl && fileId) {
         const meta = await client.request(`/api/v1/files/${fileId}`);
         targetUrl = meta?.json?.url || '';
         safeName = safeName || meta?.json?.display_name || meta?.json?.filename || `file-${fileId}`;
       }
-      if (!targetUrl) return { success: false, message: 'No file URL available.' };
+      safeName = safeName || 'document';
+      if (!targetUrl) return { success: false, message: 'Canvas has not opened this file for download.' };
       if (!api.downloads?.available?.() || typeof api.downloads.fetchToCache !== 'function') {
         return { success: false, message: 'Preview cache is unavailable.' };
       }

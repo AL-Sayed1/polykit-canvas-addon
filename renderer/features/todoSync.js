@@ -59,6 +59,7 @@
       dueTime,
       notes,
       ignoreUrl,
+      assignmentId: item?.assignment?.id || null,
       isExam: item?.type === 'quiz' || Boolean(item?.quiz),
     };
   }
@@ -184,6 +185,7 @@
             dueTime: spec.dueTime,
             notes: spec.notes,
             isExam: spec.isExam,
+            assignmentId: spec.assignmentId,
             ext: { kind: 'todo', todoKey: spec.key, ignoreUrl: spec.ignoreUrl },
           }).catch(() => null);
           if (createdTask?.id) {
@@ -286,7 +288,7 @@
           if (res?.success) {
             todoEntry.dismissed = true;
             saveMap(map);
-            api.toast('Dismissed Canvas To-Do item (coursework was not submitted).');
+            api.toast('Cleared from your Canvas To-Do list. Nothing was submitted.');
           }
         }
         return;
@@ -301,7 +303,7 @@
       const cleanDetails = String(task.notes || '').replace(/^\[Canvas Planner\]\s*/i, '').trim();
       const patch = {};
       if (task.title && task.title !== entry.title) patch.title = task.title;
-      if ((task.dueDate || '') !== (entry.dueDate || '')) patch.todo_date = task.dueDate ? `${task.dueDate}T23:59:00Z` : null;
+      if ((task.dueDate || '') !== (entry.dueDate || '')) patch.todo_date = pkRoot.CanvasUi.endOfDay(task.dueDate) || null;
       if (cleanDetails !== (entry.details || '')) patch.details = cleanDetails;
       if (Object.keys(patch).length) {
         const res = await api.invoke('updatePlannerNote', { id: noteId, ...patch }).catch(() => null);
@@ -330,21 +332,21 @@
               <input type="checkbox" id="canvas-sync-todos-enabled" />
               <span>
                 <strong>Sync Canvas To-Dos to Tasks</strong>
-                <span class="canvas-sync-desc">Copies Canvas To-Do items into PolyKit Tasks, tagged by course. Cleared items are marked complete (never deleted) so linked notes and decks stay intact.</span>
+                <span class="canvas-sync-desc">Copies your Canvas To-Do items into Tasks, tagged by course. Items you finish in Canvas are ticked off in Tasks, never deleted.</span>
               </span>
             </label>
             <label class="canvas-sync-option">
               <input type="checkbox" id="canvas-sync-todos-dismiss" />
               <span>
-                <strong>Dismiss Canvas To-Do when completed in PolyKit</strong>
-                <span class="canvas-sync-desc">Uses Canvas&rsquo;s safe To-Do ignore endpoint only. Checking off a task never submits assignments or quizzes.</span>
+                <strong>Clear Canvas To-Dos you tick off in Tasks</strong>
+                <span class="canvas-sync-desc">Removes the item from your Canvas To-Do list only. It never submits an assignment or quiz.</span>
               </span>
             </label>
             <label class="canvas-sync-option">
               <input type="checkbox" id="canvas-sync-planner-notes" />
               <span>
-                <strong>Two-way sync Canvas Planner Notes</strong>
-                <span class="canvas-sync-desc">Syncs personal Canvas Planner Notes (<code>/api/v1/planner_notes</code>) both ways with PolyKit Tasks.</span>
+                <strong>Sync Canvas planner notes both ways</strong>
+                <span class="canvas-sync-desc">Your Canvas planner notes become tasks, and changes you make to those tasks go back to Canvas.</span>
               </span>
             </label>
             <div class="canvas-sync-actions">

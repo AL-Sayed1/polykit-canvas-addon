@@ -1,17 +1,18 @@
 {
   "id": "canvas",
   "name": "Canvas LMS",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Connect any Canvas LMS site with a Canvas-native layout: course cards, modules, guarded submissions, What-If grades, offline files, Study Hub quiz import (Classic + New Quizzes), and read-only AI tools.",
   "author": "AL-Sayed1",
   "homepage": "https://github.com/AL-Sayed1/polykit-canvas-addon",
   "logo": "logo.png",
-  "polykit": ">=4.1.0",
+  "polykit": ">=4.2.0",
   "main": "main/index.js",
   "mcp": "mcp/index.js",
   "renderer": {
     "scripts": [
       "renderer/questionTypes/categorization.js",
+      "renderer/features/ui.js",
       "renderer/features/connectSheet.js",
       "renderer/features/offlineButton.js",
       "renderer/features/dashboard.js",

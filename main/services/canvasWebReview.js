@@ -59,7 +59,7 @@ function createCanvasWebReview({ api }) {
       headers: { Cookie: cookieHeader, Accept: 'text/html' },
       redirect: 'manual',
     });
-    if (res.status === 302 || res.status === 401) {
+    if ((res.status >= 300 && res.status < 400) || res.status === 401) {
       return { success: false, needsLogin: true, message: 'Canvas Web session expired. Please sign in again.' };
     }
     if (!res.ok) {
@@ -69,7 +69,13 @@ function createCanvasWebReview({ api }) {
     return { success: true, html };
   }
 
-  return { openWebLogin, fetchHistoryHtml, PARTITION };
+  /** Signs the web review window out too. */
+  async function clear() {
+    if (loginWin && !loginWin.isDestroyed()) loginWin.close();
+    await api?.electron?.session?.fromPartition?.(PARTITION)?.clearStorageData?.();
+  }
+
+  return { openWebLogin, fetchHistoryHtml, clear, PARTITION };
 }
 
 module.exports = { createCanvasWebReview, PARTITION };

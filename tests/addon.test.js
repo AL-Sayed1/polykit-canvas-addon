@@ -7,10 +7,10 @@ const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
 
-test('addon.json manifest satisfies PolyKit 4.0+ requirements and references existing files', () => {
+test('addon.json manifest satisfies PolyKit 4.2+ requirements and references existing files', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'addon.json'), 'utf8'));
   assert.equal(manifest.id, 'canvas');
-  assert.equal(manifest.polykit, '>=4.1.0');
+  assert.equal(manifest.polykit, '>=4.2.0');
   assert.ok(fs.existsSync(path.join(ROOT, manifest.main)));
   assert.ok(fs.existsSync(path.join(ROOT, manifest.mcp)));
   assert.ok(fs.existsSync(path.join(ROOT, manifest.logo)));
@@ -254,4 +254,24 @@ test('a sync reads the assignments and quizzes of every course, four courses at 
   assert.equal(cache.assignments.length, 30);
   assert.equal(cache.assessments.length, 30);
   assert.equal(most, 4);
+});
+
+test('documents open in the reader when PolyKit has one, and as before when it does not', async () => {
+  delete globalThis.CanvasFilesView;
+  delete require.cache[require.resolve('../renderer/features/files')];
+  require('../renderer/features/files');
+  const { readable, openById } = globalThis.CanvasFilesView;
+  const file = { id: 9, display_name: 'Week 1.pptx', url: 'https://canvas.example/files/9/download?verifier=x', size: 10, updated_at: '2026-01-02T00:00:00Z', 'content-type': 'application/vnd.ms-powerpoint' };
+  const opened = [];
+  const api = {
+    invoke: async (name, payload) => { assert.equal(name, 'fileInfo'); return { success: true, data: { ...file, id: payload.fileId } }; },
+    documents: { canOpen: ({ name }) => /\.(pdf|pptx)$/.test(name), open: async (doc) => { opened.push(doc); return true; } },
+  };
+  assert.equal(await openById({ api, fileId: 9, courseId: '5' }), true);
+  assert.deepEqual(opened, [{ name: 'Week 1.pptx', mimetype: 'application/vnd.ms-powerpoint', fileurl: file.url, courseId: '5', size: 10, timemodified: 1767312000 }]);
+  assert.equal(readable(api, { ...file, display_name: 'Marks.xlsx' }, '5'), null);
+  assert.equal(readable(api, { ...file, locked_for_user: true }, '5'), null);
+  assert.equal(readable({}, file, '5'), null, 'PolyKit before the reader');
+  assert.equal(await openById({ api: {}, fileId: 9, courseId: '5' }), false);
+  delete globalThis.CanvasFilesView;
 });

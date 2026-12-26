@@ -131,7 +131,8 @@
         </div>`,
       mount(el, w) {
         if (!el) return;
-        const drawList = async (force = false) => {
+        // Every sync brings the messages, so only Refresh asks Canvas. Saving an answer redraws Today, which draws this card again.
+        const drawList = async (refresh = false) => {
           inboxThreads.delete(el);
           const body = el.querySelector('[data-ci-body]');
           const titleEl = el.querySelector('[data-ci-title]');
@@ -144,8 +145,9 @@
             return;
           }
           let list = getCache()?.messages || [];
-          if (force || !list.length) {
+          if (refresh) {
             const res = await api.invoke('conversations').catch(() => null);
+            if (!res?.success) api.toast(res?.message || 'Could not load inbox.');
             if (inboxThreads.has(el)) return;
             if (res?.success && Array.isArray(res.data)) {
               list = res.data;
@@ -186,10 +188,12 @@
           }
           const detail = res.data;
           titleEl.textContent = detail.subject || 'Conversation';
-          const msgs = Array.isArray(detail.messages) ? detail.messages : [];
+          const names = new Map((detail.participants || []).map((p) => [String(p.id), p.full_name || p.name || '']));
+          // Canvas sends the newest first; a conversation reads from the oldest down.
+          const msgs = (Array.isArray(detail.messages) ? detail.messages : []).slice().reverse();
           body.innerHTML = `
             <div class="canvas-w-thread">${msgs.length
-              ? msgs.map((m) => `<div class="canvas-w-msg"><div class="canvas-w-msg-meta mono">${m.created_at ? esc(new Date(m.created_at).toLocaleString()) : ''}</div><div>${esc(m.body || '')}</div></div>`).join('')
+              ? msgs.map((m) => `<div class="canvas-w-msg"><div class="canvas-w-msg-meta">${esc([names.get(String(m.author_id)), pkRoot.CanvasUi.dayTime(m.created_at)].filter(Boolean).join(' · '))}</div><div>${esc(m.body || '')}</div></div>`).join('')
               : '<div class="pk-muted-text">No messages yet.</div>'}</div>
             <form class="canvas-w-compose">
               <input type="text" class="input" maxlength="2000" placeholder="Reply to Canvas…" aria-label="Reply" />
@@ -290,7 +294,7 @@
             ${notes.length ? `<div class="pk-list">${notes.slice(0, 6).map((n) => `<div class="canvas-w-todo-row">
               <div class="canvas-w-todo-text">
                 <div class="pk-row-main">${esc(n.title || 'Note')}</div>
-                ${n.todo_date ? `<div class="pk-row-sub mono">${esc(new Date(n.todo_date).toLocaleDateString())}</div>` : ''}
+                ${n.todo_date ? `<div class="pk-row-sub mono">${esc(pkRoot.CanvasUi.day(n.todo_date))}</div>` : ''}
               </div>
               <button type="button" class="btn btn-ghost btn-xs" data-cp-del-note="${esc(n.id)}" title="Delete planner note">&times;</button>
             </div>`).join('')}</div>` : '<div class="pk-muted-text">No planner notes yet.</div>'}`;
@@ -311,6 +315,7 @@
             } else api.toast(res?.message || 'Could not dismiss To-Do item.');
           } else if (del) {
             const id = del.dataset.cpDelNote;
+            if (!await api.ui.confirm({ title: 'Delete this planner note?', text: 'It is removed from Canvas too.', confirmLabel: 'Delete', danger: true })) return;
             const res = await api.invoke('deletePlannerNote', { id }).catch((err) => ({ success: false, message: err?.message }));
             if (res?.success) {
               const cur = getCache()?.plannerNotes || [];

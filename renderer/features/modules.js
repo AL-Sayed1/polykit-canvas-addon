@@ -14,19 +14,18 @@
     SubHeader: '',
   };
 
-  function render({ container, modules = [], error = '', onOpenItem }) {
-    if (error) {
-      container.innerHTML = `<div class="canvas-inline-alert">${esc(error)}</div>`;
-      return;
-    }
+  /** `canRead(item)`: whether a file item opens in PolyKit's reader, which gets it a Read button. */
+  function render({ container, modules = [], onOpenItem, canRead = () => false }) {
     if (!modules.length) {
       container.innerHTML = '<div class="card"><p class="pk-muted-text">No published modules in this course yet.</p></div>';
       return;
     }
+    const nameOf = new Map(modules.map((m) => [String(m.id), m.name]));
     container.innerHTML = `<div class="canvas-stack">${modules.map((mod) => {
       const locked = mod.state === 'locked' || Boolean(mod.lock_explanation);
-      const prereqNote = (mod.prerequisite_module_ids || []).length
-        ? `<div class="canvas-inline-alert">Prerequisites required: module(s) ${esc(mod.prerequisite_module_ids.join(', '))}</div>`
+      const first = locked ? (mod.prerequisite_module_ids || []).map((id) => nameOf.get(String(id))).filter(Boolean) : [];
+      const prereqNote = first.length
+        ? `<div class="canvas-inline-alert">Finish ${esc(first.join(', '))} first to open this module.</div>`
         : '';
       const lockNote = mod.lock_explanation
         ? `<div class="canvas-inline-alert">&#128274; ${esc(mod.lock_explanation)}</div>`
@@ -42,9 +41,10 @@
         return `<div class="canvas-mod-row canvas-mod-indent-${indent}">
           <div style="min-width:0;display:flex;align-items:center;gap:8px;">
             <span class="pill pill-neutral">${esc(badge)}</span>
-            <span class="canvas-mod-title" data-mod-item="${esc(it.id)}">${done}${itemLocked ? '&#128274; ' : ''}${esc(it.title)}</span>
+            <button type="button" class="canvas-mod-title" data-mod-item="${esc(it.id)}">${done}${itemLocked ? '&#128274; ' : ''}${esc(it.title)}</button>
           </div>
-          ${it.content_details?.due_at ? `<span class="mono" style="font-size:11px;color:var(--text-tertiary)">Due ${esc(new Date(it.content_details.due_at).toLocaleDateString())}</span>` : ''}
+          ${it.content_details?.due_at ? `<span class="mono" style="font-size:11px;color:var(--text-tertiary)">Due ${esc(pkRoot.CanvasUi.soon(it.content_details.due_at))}</span>` : ''}
+          ${it.type === 'File' && !itemLocked && canRead(it) ? `<button type="button" class="btn btn-sm" data-mod-item="${esc(it.id)}" aria-label="Read ${esc(it.title)}">Read</button>` : ''}
         </div>`;
       }).join('');
       return `<details class="canvas-module-card" open>
