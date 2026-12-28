@@ -69,6 +69,9 @@ function indexSubmissionData(submissionHistory) {
   return map;
 }
 
+/** One text per option, in place, as the answer key counts them: a picture without words is "Option 2". */
+const optionTexts = (list) => list.map((html, i) => stripHtml(html || '') || `Option ${i + 1}`);
+
 /** Maps a single Classic Canvas question (REST admin or student + optional submissionData + historyData). */
 function mapClassicQuestion(q = {}, opts = {}) {
   const {
@@ -121,7 +124,7 @@ function mapClassicQuestion(q = {}, opts = {}) {
 
   if (qType === 'multiple_choice_question' || qType === 'true_false_question') {
     const rawAnswers = Array.isArray(q.answers) && q.answers.length ? q.answers : (historyData?.answers || []);
-    const options = rawAnswers.map((a) => stripHtml(a.text || a.html || '')).filter(Boolean);
+    const options = optionTexts(rawAnswers.map((a) => a.text || a.html));
     const correctIndices = [];
     rawAnswers.forEach((a, idx) => {
       if (Number(a.weight) > 0 || a.isCorrect) correctIndices.push(idx);
@@ -149,7 +152,7 @@ function mapClassicQuestion(q = {}, opts = {}) {
 
   if (qType === 'multiple_answers_question') {
     const rawAnswers = Array.isArray(q.answers) && q.answers.length ? q.answers : (historyData?.answers || []);
-    const options = rawAnswers.map((a) => stripHtml(a.text || a.html || '')).filter(Boolean);
+    const options = optionTexts(rawAnswers.map((a) => a.text || a.html));
     const correctIndices = [];
     rawAnswers.forEach((a, idx) => {
       if (Number(a.weight) > 0 || a.isCorrect) correctIndices.push(idx);
@@ -188,7 +191,9 @@ function mapClassicQuestion(q = {}, opts = {}) {
     // Extract blank order from [blank_id] or <input> placeholders in rawHtml.
     const blankIds = [];
     const seen = new Set();
+    const own = new Set([...(q.answers || []).map((a) => a.blank_id), ...Object.keys(historyData?.blanks || {})].filter(Boolean));
     for (const m of String(rawHtml).matchAll(/\[([a-zA-Z0-9_-]+)\]/g)) {
+      if (own.size && !own.has(m[1])) continue; // other words in brackets, such as [1]
       if (!seen.has(m[1])) { seen.add(m[1]); blankIds.push(m[1]); }
     }
     for (const a of q.answers || []) {
@@ -557,7 +562,7 @@ function parseNewQuizItems(items = [], opts = {}) {
       const choiceMap = new Map(Object.entries(itData.choices || {}).map(([k, v]) => [k, stripHtml(v?.item_body || v)]));
       const orderIds = Array.isArray(scoring.value) ? scoring.value : [...choiceMap.keys()];
       const ordered = orderIds.map((id) => choiceMap.get(String(id)) || String(id)).filter(Boolean);
-      push({ type: 'ordering', items: ordered, gradingMode: 'absolute', answerKnown: ordered.length > 0 });
+      push({ type: 'ordering', items: ordered, gradingMode: 'absolute', answerKnown: ordered.length > 0 && Array.isArray(scoring.value) });
       continue;
     }
 
@@ -634,7 +639,7 @@ function parseNewQuizItems(items = [], opts = {}) {
 
     if (slug === 'choice' || slug === 'true-false') {
       const choices = Array.isArray(itData.choices) ? itData.choices : [];
-      const options = choices.map((c) => stripHtml(c.item_body || c.text || ''));
+      const options = optionTexts(choices.map((c) => c.item_body || c.text));
       const correctId = String(scoring.value || '');
       const correctIndices = choices.map((c, idx) => (String(c.id) === correctId ? idx : -1)).filter((i) => i >= 0);
       push({
@@ -649,7 +654,7 @@ function parseNewQuizItems(items = [], opts = {}) {
 
     if (slug === 'multi-answer') {
       const choices = Array.isArray(itData.choices) ? itData.choices : [];
-      const options = choices.map((c) => stripHtml(c.item_body || c.text || ''));
+      const options = optionTexts(choices.map((c) => c.item_body || c.text));
       const want = new Set((Array.isArray(scoring.value) ? scoring.value : []).map(String));
       const correctIndices = choices.map((c, idx) => (want.has(String(c.id)) ? idx : -1)).filter((i) => i >= 0);
       push({ type: 'mcq', multiSelect: true, options, correctIndices, answerKnown: correctIndices.length > 0 });
@@ -719,7 +724,8 @@ function parseNewQuizItems(items = [], opts = {}) {
         };
       });
       const cleanTpl = sanitizeCanvasHtml(tpl, { baseUrl });
-      push({ type: 'cloze', template: stripHtml(cleanTpl), templateHtml: cleanTpl, blanks, answerKnown: blanks.some((b) => Boolean(b.answer)) });
+      // The question as Canvas sends it has long ids where the blanks go.
+      push({ type: 'cloze', prompt: stripHtml(cleanTpl), promptHtml: cleanTpl, template: stripHtml(cleanTpl), templateHtml: cleanTpl, blanks, answerKnown: blanks.some((b) => Boolean(b.answer)) });
       continue;
     }
 

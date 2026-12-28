@@ -233,3 +233,26 @@ test('HTML sanitizer preserves formatting samples, RTL, tables, proxies images, 
   assert.match(clean, /dir="rtl"/);
   assert.match(clean, /data-canvas-img-src="http:\/\/localhost:3000\/interop-diagram\.svg"/);
 });
+
+test('options without words keep their place, so the key still points at the right one', () => {
+  const answers = [{ id: 1, html: '<img src="a.png">', weight: 0 }, { id: 2, text: 'Mitosis', weight: 0 }, { id: 3, text: 'Meiosis', weight: 100 }];
+  for (const question_type of ['multiple_choice_question', 'multiple_answers_question']) {
+    const card = mapClassicQuestion({ id: 1, question_type, question_text: 'Which?', answers });
+    assert.deepEqual([card.options, card.correctIndices], [['Option 1', 'Mitosis', 'Meiosis'], [2]]);
+  }
+});
+
+test('only the blanks of a question are blanks, not every word in brackets', () => {
+  const card = mapClassicQuestion({ id: 1, question_type: 'fill_in_multiple_blanks_question', question_text: 'As in [1], water is [liquid].', answers: [{ blank_id: 'liquid', text: 'H2O', weight: 100 }] });
+  assert.equal(card.template, 'As in [1], water is {{1}}.');
+  assert.deepEqual(card.blanks.map((b) => b.answer), ['H2O']);
+});
+
+test('New Quizzes: an order without its key is not marked, and blanks read as blanks', () => {
+  const { cards } = parseNewQuizItems([
+    { id: '1', entry: { interaction_type_slug: 'ordering', item_body: 'Order', interaction_data: { choices: { a: { item_body: 'One' }, b: { item_body: 'Two' } } } } },
+    { id: '2', entry: { interaction_type_slug: 'rich-fill-blank', item_body: 'Water is `5f0c-11`.', interaction_data: { blanks: [{ id: '5f0c-11', answer_type: 'openEntry' }] }, scoring_data: { value: [{ id: '5f0c-11', scoring_data: { value: 'H2O' } }] } } },
+  ]);
+  assert.equal(cards[0].answerKnown, false);
+  assert.equal(cards[1].prompt, 'Water is {{1}}.');
+});
