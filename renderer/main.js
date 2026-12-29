@@ -63,6 +63,7 @@
       api,
       getCache: () => cache,
       getAuth: () => auth,
+      onCleared: () => { if (mode === 'todo' && isHubShown()) renderWorkspace(); },
     }) || null;
 
     /** Assignments and quizzes are in Tasks by themselves (PolyKit 4.4.0). This opens that task beside the page. */
@@ -305,7 +306,7 @@
           ${todoItems.length ? todoItems.map((it) => {
             const isRaw = Boolean(it.assignment || it.quiz || it.ignore);
             const title = isRaw ? (it.assignment?.name || it.quiz?.title || it.title || 'Canvas item') : (it.title || 'Assignment');
-            const sub = isRaw ? (it.context_name || 'Canvas') : (it.courseCode || 'Canvas');
+            const sub = isRaw ? ((cache.courses || []).find((c) => c.id === String(it.course_id || it.assignment?.course_id || ''))?.code || it.context_name || 'Canvas') : (it.courseCode || 'Canvas');
             const cid = isRaw ? (it.course_id || it.assignment?.course_id || it.quiz?.course_id || '') : (it.courseId || '');
             const ignoreUrl = isRaw ? (it.ignore || '') : '';
             const quizId = isRaw ? (it.quiz?.id || it.assignment?.quiz_id || '') : (it.quiz_id || '');
@@ -545,7 +546,7 @@
 
     api.coursework.registerProvider({
       id: 'canvas',
-      label: 'Canvas LMS',
+      label: 'Canvas',
       capabilities: ['courses', 'assignments', 'assessments', 'grades', 'announcements', 'messages', 'quizzes', 'materials'],
       getData: (kind) => (kind === 'assignments' ? plainAssignments() : Array.isArray(cache[kind]) ? cache[kind] : []),
       openItem,
@@ -553,7 +554,7 @@
 
     api.accounts.register({
       id: 'canvas',
-      label: 'Canvas LMS',
+      label: 'Canvas',
       description: 'Connect any Canvas LMS site using a personal access token.',
       isConnected: () => Boolean(auth.authenticated),
       statusLabel: () => (auth.tokenExpired ? 'Token expired' : auth.authenticated ? 'Connected' : 'Not connected'),

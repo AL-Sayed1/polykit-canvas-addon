@@ -68,7 +68,7 @@
     }
   }
 
-  function init({ api, getCache, getAuth, wait = UNDO_MS }) {
+  function init({ api, getCache, getAuth, onCleared = () => {}, wait = UNDO_MS }) {
     let reconciling = false;
     let lastStatus = '';
     let settingsCard = null;
@@ -125,6 +125,7 @@
       if (cleared) {
         cache.todo = cache.todo.filter((item) => !map.dismissed.includes(item.ignore));
         saveMap(map);
+        onCleared();
         api.toast(cleared === 1 ? 'Cleared from your Canvas To-Do list. Nothing was submitted.' : `Cleared ${cleared} from your Canvas To-Do list. Nothing was submitted.`);
       }
       return cleared;
@@ -201,7 +202,8 @@
         }
 
         saveMap(map);
-        setStatus(`Last sync: ${created} added, ${updated} updated, ${completed} completed.`);
+        const said = [[created, 'added'], [updated, 'updated'], [completed, 'finished'], [cleared, 'cleared from Canvas']].filter(([n]) => n).map(([n, word]) => `${n} ${word}`);
+        setStatus(said.length ? `Done: ${said.join(', ')}.` : 'Everything is up to date.');
         return { skipped: false, created, updated, completed, cleared };
       } finally {
         reconciling = false;
