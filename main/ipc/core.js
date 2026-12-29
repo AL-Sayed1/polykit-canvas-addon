@@ -32,7 +32,7 @@ function assignmentStatus(a, now = Date.now()) {
 async function signOut({ api, stateStore, client, webReview }) {
   stateStore.clear();
   client.reloadConfig();
-  api.data.deleteFile(CACHE_FILE);
+  api.cache.deleteFile(CACHE_FILE);
   api.emit('auth-changed', { ...SIGNED_OUT });
   await webReview?.clear?.();
 }
@@ -67,7 +67,7 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
       // Another site or another person: the last account's courses must not show under this one.
       const sameAccount = prev.baseUrl === url && String(prev.userInfo?.id ?? '') === String(profile?.id ?? '');
       if (!sameAccount) {
-        api.data.deleteFile(CACHE_FILE);
+        api.cache.deleteFile(CACHE_FILE);
         await webReview?.clear?.();
       }
       api.emit('auth-changed', { authenticated: true, tokenExpired: false, baseUrl: url, userInfo: profile });
@@ -95,7 +95,7 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
 
   api.ipc.handle('cached', () => ({
     success: true,
-    data: api.data.readJson(CACHE_FILE, {}) || {},
+    data: api.cache.readJson(CACHE_FILE, {}) || {},
   }));
 
   api.ipc.handle('sync', async () => {
@@ -106,7 +106,7 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
       // Without the course list there is nothing to sync, so a failure here leaves the last sync as it was.
       const courses = await client.getCourses();
       const courseIds = (courses || []).map((c) => c.id).filter(Boolean);
-      const prev = api.data.readJson(CACHE_FILE, {}) || {};
+      const prev = api.cache.readJson(CACHE_FILE, {}) || {};
       let missed = 0;
       /** Keeps what the last sync had for a part Canvas could not be asked about now. A part that is closed is empty. */
       const orKeep = (promise, kept) => promise.catch((err) => {
@@ -266,7 +266,7 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
           updatedAt: toSeconds(conv.last_message_at),
         })),
       };
-      api.data.writeJson(CACHE_FILE, payload);
+      api.cache.writeJson(CACHE_FILE, payload);
       api.emit('coursework-updated', payload);
       return { success: true, data: payload, ...(missed ? { partial: true, message: 'Canvas did not answer for everything, so some pages show the last sync.' } : {}) };
     } catch (err) {
@@ -280,7 +280,7 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
 
 /** Work handed in here stops counting as due at once, not after the next sync. */
 function markSubmitted(api, assignmentId, submission) {
-  const cache = api.data.readJson(CACHE_FILE, {}) || {};
+  const cache = api.cache.readJson(CACHE_FILE, {}) || {};
   const id = String(assignmentId);
   const isIt = (a) => String(a.id) === id;
   if (!(cache.assignments || []).some(isIt)) return;
@@ -289,7 +289,7 @@ function markSubmitted(api, assignmentId, submission) {
     assignments: cache.assignments.map((a) => (isIt(a) ? { ...a, status: 'submitted', submission: { ...(a.submission || {}), ...(submission || {}), missing: false } } : a)),
     todo: (cache.todo || []).filter((t) => String(t.assignment?.id || '') !== id),
   };
-  api.data.writeJson(CACHE_FILE, next);
+  api.cache.writeJson(CACHE_FILE, next);
   api.emit('coursework-updated', next);
 }
 

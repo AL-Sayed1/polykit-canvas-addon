@@ -8,6 +8,19 @@
 
   const CONFIG_KEY = 'todoSyncConfig';
   const MAP_KEY = 'todoSyncMap';
+  /** 53 bits of a text, as letters and digits (cyrb53). */
+  function shortHash(text) {
+    let a = 0xdeadbeef;
+    let b = 0x41c6ce57;
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  }
   const DEFAULT_CONFIG = Object.freeze({ dismissOnComplete: false, syncPlannerNotes: false });
   const UNDO_MS = 12000; // a tick can be taken back this long before Canvas hears of it
 
@@ -86,14 +99,29 @@
       updateControls();
       return cfg;
     };
+    // Tasks and this list may come from the person's other computer. Each Canvas account has a list of its own, so the
+    // items of another account are never taken for cleared, and the same item has the same task id on both computers.
+    const account = () => { const { baseUrl = '', userInfo } = getAuth() || {}; return shortHash(`${baseUrl}|${userInfo?.id ?? ''}`); };
+    const mapKey = () => `${MAP_KEY}:${account()}`;
+    const createOnce = async (key, spec) => {
+      const id = `canvas_${account()}_${shortHash(key)}`;
+      try {
+        return await api.tasks.createAs(id, spec);
+      } catch {
+        // Here already: it came from the other computer.
+        return api.tasks.read(id).catch(() => null);
+      }
+    };
     const getMap = () => {
-      const raw = readStorage(api, MAP_KEY, null);
+      const raw = readStorage(api, mapKey(), null);
       return {
         dismissed: Array.isArray(raw?.dismissed) ? [...raw.dismissed] : [],
         plannerNotes: raw && typeof raw.plannerNotes === 'object' && raw.plannerNotes ? { ...raw.plannerNotes } : {},
       };
     };
-    const saveMap = (map) => writeStorage(api, MAP_KEY, map);
+    const saveMap = (map) => writeStorage(api, mapKey(), map);
+    /** Up to 1.2.1 there was one list, and it doesn't say whose. An account takes from it only what Canvas lists for it. */
+    const fromOldList = (key) => (readStorage(api, mapKey(), null) ? undefined : readStorage(api, MAP_KEY, null)?.plannerNotes?.[key]);
 
     const setStatus = (msg) => {
       lastStatus = msg;
@@ -154,7 +182,7 @@
             if (!note?.id || note.workflow_state === 'deleted') continue;
             const spec = plannerNoteSpec(note, courses);
             seenNoteIds.add(spec.noteId);
-            const entry = map.plannerNotes[spec.noteId];
+            const entry = map.plannerNotes[spec.noteId] || (map.plannerNotes[spec.noteId] = fromOldList(spec.noteId));
             if (entry?.taskId) {
               const existing = await api.tasks.read(entry.taskId).catch(() => null);
               if (existing) {
@@ -173,14 +201,14 @@
                 continue;
               }
             }
-            const createdTask = await api.tasks.create({
+            const createdTask = await createOnce(`note:${spec.noteId}`, {
               title: spec.title,
               courseCode: spec.courseCode,
               dueDate: spec.dueDate,
               dueTime: spec.dueTime,
               notes: spec.notes,
               ext: { kind: 'planner_note', plannerNoteId: spec.noteId },
-            }).catch(() => null);
+            });
             if (createdTask?.id) {
               map.plannerNotes[spec.noteId] = {
                 taskId: createdTask.id,

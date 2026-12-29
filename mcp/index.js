@@ -26,8 +26,8 @@ function page(key, list, { offset = 0, limit = 30 } = {}) {
 }
 
 function register(opts) {
-  const { server, z, data, registerTool, annotations } = opts;
-  const readCache = () => data.readJson('coursework_cache.json', {}) || {};
+  const { server, z, cache, registerTool, annotations } = opts;
+  const readCache = () => cache.readJson('coursework_cache.json', {}) || {};
   const ro = annotations?.READ_ONLY_ANNOTATIONS || { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
   const paging = ['offset', 'limit'];
   const paged = {

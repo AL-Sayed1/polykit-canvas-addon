@@ -2,6 +2,8 @@
 
 // Official Canvas LMS addon main module for PolyKit 4.0+.
 // Wires Canvas capabilities strictly through PolyKit's standard LMS-agnostic hooks.
+const fs = require('fs');
+const path = require('path');
 const { normalizeCanvasUrl, normalizeCanvasFileUrl, matchesCanvasFileUrl } = require('./services/canvasUrl');
 const { setHtmlParser } = require('./services/canvasHtmlSanitizer');
 const { CanvasClient } = require('./services/canvasClient');
@@ -13,37 +15,58 @@ const { registerQuizzesIpc } = require('./ipc/quizzes');
 const { registerSocialIpc } = require('./ipc/social');
 const { registerPlannerIpc } = require('./ipc/planner');
 
+const CACHE_FILE = 'coursework_cache.json';
+
 function createAddonStateStore(api) {
+  /** Whose token it is and for which site. Kept beside the token, because settings may come from another computer. */
+  const readAccount = () => {
+    try {
+      return JSON.parse(api.secrets.get('account') || 'null');
+    } catch {
+      return null;
+    }
+  };
   return {
     get() {
       const settings = api.settings.get() || {};
       const token = api.secrets.get('token') || '';
+      const account = token ? readAccount() || settings : settings;
       return {
-        baseUrl: normalizeCanvasUrl(settings.baseUrl || ''),
+        baseUrl: normalizeCanvasUrl(account.baseUrl || ''),
         token,
-        userInfo: settings.userInfo && typeof settings.userInfo === 'object' ? settings.userInfo : null,
+        userInfo: token && account.userInfo && typeof account.userInfo === 'object' ? account.userInfo : null,
       };
     },
     save({ baseUrl, token, userInfo } = {}) {
-      const cur = api.settings.get() || {};
-      const next = { ...cur };
-      if (baseUrl !== undefined) next.baseUrl = normalizeCanvasUrl(baseUrl);
-      if (userInfo !== undefined) next.userInfo = userInfo || null;
-      api.settings.set(next);
+      const was = this.get();
+      const site = baseUrl !== undefined ? normalizeCanvasUrl(baseUrl) : was.baseUrl;
+      const { userInfo: old, ...settings } = api.settings.get() || {};
+      if (site !== settings.baseUrl || old !== undefined) api.settings.set({ ...settings, baseUrl: site }); // the site to offer next time
+      if (token !== undefined ? token : was.token) api.secrets.set('account', JSON.stringify({ baseUrl: site, userInfo: (userInfo !== undefined ? userInfo : was.userInfo) || null }));
       if (token !== undefined) {
         if (token) {
           api.secrets.set('token', String(token));
           api.log.redact(String(token));
         } else {
           api.secrets.set('token', '');
+          api.secrets.set('account', '');
         }
       }
       return this.get();
     },
     clear() {
       api.secrets.clear();
-      const cur = api.settings.get() || {};
-      api.settings.set({ ...cur, userInfo: null });
+    },
+    /** Up to 1.2.1 the account was in settings, and what Canvas answered in the data folder. */
+    moveOldFiles() {
+      if (api.secrets.get('token') && !readAccount()) this.save({});
+      if (api.dataDir) {
+        try { fs.rmSync(path.join(api.dataDir, 'dropped-files'), { recursive: true, force: true }); } catch (err) { api.log?.warn?.('dropped files', err.message); }
+      }
+      const old = api.data.readJson(CACHE_FILE, null);
+      if (!old) return;
+      if (api.secrets.get('token') && !api.cache.readJson(CACHE_FILE, null)) api.cache.writeJson(CACHE_FILE, old);
+      api.data.deleteFile(CACHE_FILE);
     },
   };
 }
@@ -64,6 +87,7 @@ function activate(api) {
   if (api.html && typeof api.html.parse === 'function') setHtmlParser(api.html.parse);
 
   const stateStore = createAddonStateStore(api);
+  stateStore.moveOldFiles();
   const initial = stateStore.get();
   if (initial.token) api.log.redact(initial.token);
 
@@ -108,7 +132,7 @@ function activate(api) {
     id: 'assignments',
     check: async ({ nowSec, thresholdsHours }) => {
       if (!client.isAuthenticated) return [];
-      const cached = api.data.readJson('coursework_cache.json', {}) || {};
+      const cached = api.cache.readJson(CACHE_FILE, {}) || {};
       const out = [];
       const quizzes = new Map((cached.assessments || []).filter((q) => q.assignment_id).map((q) => [String(q.assignment_id), q]));
       for (const a of Array.isArray(cached.assignments) ? cached.assignments : []) {
@@ -134,7 +158,7 @@ function activate(api) {
     id: 'quizzes',
     check: async (when) => {
       if (!client.isAuthenticated) return [];
-      const cached = api.data.readJson('coursework_cache.json', {}) || {};
+      const cached = api.cache.readJson(CACHE_FILE, {}) || {};
       return (Array.isArray(cached.assessments) ? cached.assessments : []).map((q) => quizAlert(q, when)).filter(Boolean);
     },
   });
@@ -143,7 +167,7 @@ function activate(api) {
     id: 'announcements',
     check: async () => {
       if (!client.isAuthenticated) return [];
-      const cached = api.data.readJson('coursework_cache.json', {}) || {};
+      const cached = api.cache.readJson(CACHE_FILE, {}) || {};
       const recentCutoff = Math.floor(Date.now() / 1000) - 24 * 3600;
       return (cached.announcements || [])
         .filter((a) => Number(a.postedAt || 0) >= recentCutoff)
