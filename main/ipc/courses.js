@@ -22,7 +22,7 @@ function registerCoursesIpc({ api, client }) {
     };
   }));
   api.ipc.handle('syllabus', safe(async ({ courseId }) => {
-    const cached = api.data.readJson('coursework_cache.json', {}) || {};
+    const cached = api.cache.readJson('coursework_cache.json', {}) || {};
     const c = (cached.courses || []).find((x) => String(x.id) === String(courseId));
     return {
       courseId: String(courseId),

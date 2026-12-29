@@ -26,7 +26,7 @@ function coreIpc(client, saved = {}) {
   registerCoreIpc({
     api: {
       ipc: { handle: (name, fn) => { handlers[name] = fn; } },
-      data: { writeJson: (f, v) => { files[f] = v; }, readJson: (f, fb) => files[f] || fb, deleteFile: (f) => { delete files[f]; } },
+      cache: { writeJson: (f, v) => { files[f] = v; }, readJson: (f, fb) => files[f] || fb, deleteFile: (f) => { delete files[f]; } },
       emit() {},
     },
     stateStore: { get: () => ({ baseUrl: BASE, token: 't', userInfo: null }), save() {}, clear() {} },
@@ -158,7 +158,7 @@ test('a dropped file is kept under its own name, can be submitted, and its copy 
   const handlers = {};
   const sent = [];
   registerAssignmentsIpc({
-    api: { dataDir, ipc: { handle: (n, fn) => { handlers[n] = fn; } } },
+    api: { cache: { dir: dataDir }, ipc: { handle: (n, fn) => { handlers[n] = fn; } } },
     client: { baseUrl: BASE, submitAssignment: async (p) => { sent.push(fs.readFileSync(p.filePaths[0], 'utf8')); return {}; } },
   });
   assert.equal(fs.existsSync(left), false);
@@ -179,7 +179,7 @@ test('work Canvas accepted is never told as failed, and a copy that cannot be re
   fs.rmSync = () => { throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }); };
   const handlers = {};
   registerAssignmentsIpc({
-    api: { dataDir, ipc: { handle: (n, fn) => { handlers[n] = fn; } } },
+    api: { cache: { dir: dataDir }, ipc: { handle: (n, fn) => { handlers[n] = fn; } } },
     client: { baseUrl: BASE, submitAssignment: async () => ({ id: 1 }) },
     onSubmitted: () => { throw new Error('the saved copy could not be written'); },
   });
@@ -200,7 +200,8 @@ test('a graded quiz is announced whichever Canvas alert is on, and only once wit
     dataDir: '',
     settings: { get: () => ({ baseUrl: BASE }), set() {} },
     secrets: { get: () => 'tok', set() {} },
-    data: { readJson: () => cache, writeJson() {}, deleteFile() {} },
+    cache: { readJson: () => cache, writeJson() {}, deleteFile() {} },
+    data: { readJson: () => null, writeJson() {}, deleteFile() {} },
     notifier: { addSource: (s) => { sources[s.id] = s; } },
   }, { get: (o, k) => (k in o ? o[k] : any()) }));
   const ask = { nowSec: now, thresholdsHours: [2, 24] };
@@ -304,7 +305,7 @@ test('an opened assignment brings the teacher comments and a clean copy of what 
 test('work handed in from PolyKit stops being due at once', () => {
   const files = { 'coursework_cache.json': { assignments: [{ id: 5, status: 'pending', submission: { missing: true } }, { id: 6, status: 'pending' }], todo: [{ assignment: { id: 5 } }, { assignment: { id: 6 } }] } };
   const sent = [];
-  const api = { data: { readJson: (f) => files[f], writeJson: (f, v) => { files[f] = v; } }, emit: (name, v) => sent.push([name, v]) };
+  const api = { cache: { readJson: (f) => files[f], writeJson: (f, v) => { files[f] = v; } }, emit: (name, v) => sent.push([name, v]) };
   markSubmitted(api, '5', { workflow_state: 'submitted', attempt: 1 });
   const cache = files['coursework_cache.json'];
   assert.deepEqual(cache.assignments.map((a) => a.status), ['submitted', 'pending']);

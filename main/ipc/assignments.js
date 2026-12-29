@@ -11,7 +11,7 @@ function registerAssignmentsIpc({ api, client, onSubmitted = () => {} }) {
   const clean = (html) => sanitizeCanvasHtml(html || '', { baseUrl: client.baseUrl, parse: api.html?.parse });
   // Files the person picked in the system dialog or dropped. Nothing else can be submitted.
   const pickedFiles = new Set();
-  const droppedDir = api.dataDir ? path.join(api.dataDir, DROPPED_DIR) : '';
+  const droppedDir = api.cache?.dir ? path.join(api.cache.dir, DROPPED_DIR) : '';
   /** Removes a dropped file's copy. A file another program holds open stays until the next start. */
   const removeCopy = (target) => {
     try { fs.rmSync(target, { recursive: true, force: true }); } catch (err) { api.log?.warn?.('dropped files', err.message); }

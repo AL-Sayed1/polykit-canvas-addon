@@ -9,7 +9,7 @@ function setup() {
   const handlers = new Map();
   const tried = [];
   registerCoreIpc({
-    api: { ipc: { handle: (name, fn) => handlers.set(name, fn) }, emit() {}, data: { readJson: () => ({}), deleteFile() {} }, log: { redact() {} } },
+    api: { ipc: { handle: (name, fn) => handlers.set(name, fn) }, emit() {}, cache: { readJson: () => ({}), deleteFile() {} }, log: { redact() {} } },
     stateStore: { get: () => ({ ...saved }), save: (patch) => { saved = { ...saved, ...patch }; }, clear() {} },
     client: {
       reloadConfig() {},

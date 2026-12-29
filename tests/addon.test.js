@@ -7,10 +7,10 @@ const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
 
-test('addon.json manifest satisfies PolyKit 4.2+ requirements and references existing files', () => {
+test('addon.json manifest satisfies PolyKit 4.4+ requirements and references existing files', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'addon.json'), 'utf8'));
   assert.equal(manifest.id, 'canvas');
-  assert.equal(manifest.polykit, '>=4.2.0');
+  assert.equal(manifest.polykit, '>=4.4.0');
   assert.ok(fs.existsSync(path.join(ROOT, manifest.main)));
   assert.ok(fs.existsSync(path.join(ROOT, manifest.mcp)));
   assert.ok(fs.existsSync(path.join(ROOT, manifest.logo)));
@@ -29,7 +29,7 @@ test('MCP module registers strictly read-only Canvas tools', () => {
   mcp.register({
     server: {},
     z: zStub,
-    data: { readJson: () => ({ courses: [{ id: '1', code: 'CS101' }], assignments: [], assessments: [], grades: [], materials: [] }) },
+    cache: { readJson: () => ({ courses: [{ id: '1', code: 'CS101' }], assignments: [], assessments: [], grades: [], materials: [] }) },
     annotations: { READ_ONLY_ANNOTATIONS: { readOnlyHint: true, destructiveHint: false, idempotentHint: true } },
     registerTool: (_srv, def) => registered.push(def),
   });
@@ -115,7 +115,6 @@ test('CanvasTodoSync defaults OFF, creates mapped tasks without duplicates, mark
 
   const memStorage = new Map();
   const tasks = new Map();
-  let seq = 1;
   const invokeCalls = [];
   const api = {
     storage: { get: (k) => memStorage.get(k), set: (k, v) => memStorage.set(k, structuredClone(v)) },
@@ -123,8 +122,8 @@ test('CanvasTodoSync defaults OFF, creates mapped tasks without duplicates, mark
     toast() {},
     tasks: {
       read: async (id) => (tasks.has(id) ? structuredClone(tasks.get(id)) : null),
-      create: async (spec) => {
-        const id = `t_${seq++}`;
+      createAs: async (id, spec) => {
+        if (tasks.has(id)) throw Object.assign(new Error('taken'), { code: 'ID_TAKEN' });
         const t = { id, rev: 1, completed: false, ...spec };
         tasks.set(id, t);
         return structuredClone(t);
@@ -209,7 +208,7 @@ test('a sync lists the files of every course, not only the first twelve', async 
   // Everything else the sync asks Canvas for comes back empty.
   const client = new Proxy(known, { get: (t, k) => (k in t ? t[k] : async () => []) });
   registerCoreIpc({
-    api: { ipc: { handle: (name, fn) => { handlers[name] = fn; } }, data: { writeJson: (f, v) => { written[f] = v; }, readJson: (_f, fb) => fb, deleteFile() {} }, emit() {}, sharedData: { update() {} }, log: { info() {}, warn() {}, error() {} } },
+    api: { ipc: { handle: (name, fn) => { handlers[name] = fn; } }, cache: { writeJson: (f, v) => { written[f] = v; }, readJson: (_f, fb) => fb, deleteFile() {} }, emit() {}, sharedData: { update() {} }, log: { info() {}, warn() {}, error() {} } },
     stateStore: { get: () => ({ baseUrl: 'https://canvas.example', token: 't' }), save() {}, clear() {} },
     client,
     webReview: {},
@@ -243,7 +242,7 @@ test('a sync reads the assignments and quizzes of every course, four courses at 
   };
   const client = new Proxy(known, { get: (t, k) => (k in t ? t[k] : async () => []) });
   registerCoreIpc({
-    api: { ipc: { handle: (name, fn) => { handlers[name] = fn; } }, data: { writeJson: (f, v) => { written[f] = v; }, readJson: (_f, fb) => fb, deleteFile() {} }, emit() {}, sharedData: { update() {} }, log: { info() {}, warn() {}, error() {} } },
+    api: { ipc: { handle: (name, fn) => { handlers[name] = fn; } }, cache: { writeJson: (f, v) => { written[f] = v; }, readJson: (_f, fb) => fb, deleteFile() {} }, emit() {}, sharedData: { update() {} }, log: { info() {}, warn() {}, error() {} } },
     stateStore: { get: () => ({ baseUrl: 'https://canvas.example', token: 't' }), save() {}, clear() {} },
     client,
     webReview: {},
