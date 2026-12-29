@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, '..');
 test('addon.json manifest satisfies PolyKit 4.2+ requirements and references existing files', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'addon.json'), 'utf8'));
   assert.equal(manifest.id, 'canvas');
-  assert.equal(manifest.polykit, '>=4.2.0');
+  assert.equal(manifest.polykit, '>=4.4.0');
   assert.ok(fs.existsSync(path.join(ROOT, manifest.main)));
   assert.ok(fs.existsSync(path.join(ROOT, manifest.mcp)));
   assert.ok(fs.existsSync(path.join(ROOT, manifest.logo)));
@@ -108,64 +108,73 @@ test('dismissTodo strictly enforces same-origin /api/v1/users/self/todo path (I-
   assert.deepEqual(calls, [{ p: '/api/v1/users/self/todo/assignment_42?ignore=true', method: 'DELETE' }]);
 });
 
-test('CanvasTodoSync defaults OFF, creates mapped tasks without duplicates, marks cleared complete (never deletes), and never submits coursework', async () => {
+test('coursework is never copied into Tasks; work ticked off leaves the Canvas To-Do list only when asked, and is never submitted', async () => {
   require('../renderer/features/todoSync');
   const TodoSync = globalThis.CanvasTodoSync;
-  assert.ok(TodoSync);
-
   const memStorage = new Map();
   const tasks = new Map();
-  let seq = 1;
   const invokeCalls = [];
+  const toasts = [];
   const api = {
     storage: { get: (k) => memStorage.get(k), set: (k, v) => memStorage.set(k, structuredClone(v)) },
     invoke: async (ch, payload) => { invokeCalls.push({ ch, payload }); return { success: true }; },
-    toast() {},
+    toast: (text) => toasts.push(text),
     tasks: {
+      list: () => [...tasks.values()].map((t) => structuredClone(t)),
       read: async (id) => (tasks.has(id) ? structuredClone(tasks.get(id)) : null),
       create: async (spec) => {
-        const id = `t_${seq++}`;
-        const t = { id, rev: 1, completed: false, ...spec };
-        tasks.set(id, t);
+        const t = { id: `t_${tasks.size + 1}`, rev: 1, completed: false, ...spec };
+        tasks.set(t.id, t);
         return structuredClone(t);
       },
       update: async (id, patch) => {
-        const cur = tasks.get(id);
-        const next = { ...cur, ...patch, rev: cur.rev + 1 };
-        tasks.set(id, next);
-        return structuredClone(next);
+        tasks.set(id, { ...tasks.get(id), ...patch, rev: tasks.get(id).rev + 1 });
+        return structuredClone(tasks.get(id));
       },
-      remove: async () => { throw new Error('must never delete synced tasks'); },
+      remove: async () => { throw new Error('must never delete a task'); },
       onChange() {},
     },
   };
+  const item = (id, extra = {}) => ({ type: 'submitting', course_id: 10, assignment: { id, name: `Lab ${id}` }, ignore: `/api/v1/users/self/todo/assignment_${id}`, ...extra });
+  const cache = { courses: [{ id: '10', code: 'CS101' }], todo: [item(99), item(98), item(97)], assessments: [{ id: 'q5', assignment_id: 97 }], plannerNotes: [] };
+  const sync = TodoSync.init({ api, getCache: () => cache, getAuth: () => ({ authenticated: true }), wait: 5 });
+  assert.deepEqual(sync.getConfig(), { dismissOnComplete: false, syncPlannerNotes: false }, 'both are off at first');
+  assert.equal((await sync.reconcile(cache)).skipped, true);
 
-  let cache = {
-    courses: [{ id: '10', code: 'CS101' }],
-    todo: [{ type: 'submitting', course_id: 10, assignment: { id: 99, name: 'Lab 1', due_at: '2026-12-25T23:59:00Z' }, html_url: 'https://canvas.example.edu/courses/10/assignments/99', ignore: '/api/v1/users/self/todo/assignment_99' }],
-    plannerNotes: [],
-  };
-  const sync = TodoSync.init({ api, getCache: () => cache, getAuth: () => ({ authenticated: true }) });
-  assert.equal(sync.getConfig().enabled, false, 'sync must default OFF');
-  const skipped = await sync.reconcile(cache);
-  assert.equal(skipped.skipped, true);
-  assert.equal(tasks.size, 0);
+  // Someone who had copying off, or on, in 1.2.1 or older keeps only what was really on.
+  memStorage.set('todoSyncConfig', { enabled: false, dismissOnComplete: true, syncPlannerNotes: true });
+  assert.deepEqual(sync.getConfig(), { dismissOnComplete: false, syncPlannerNotes: false });
+  memStorage.set('todoSyncConfig', { enabled: true, dismissOnComplete: true, syncPlannerNotes: false });
 
-  // Enable sync and reconcile twice -> only 1 task created.
-  memStorage.set('todoSyncConfig', { enabled: true, dismissOnComplete: false, syncPlannerNotes: false });
-  const r1 = await sync.reconcile(cache);
-  assert.equal(r1.created, 1);
-  const r2 = await sync.reconcile(cache);
-  assert.equal(r2.created, 0);
-  assert.equal(tasks.size, 1);
+  const done = (kind, id) => ({ id: `w_${id}`, rev: 1, title: 'x', completed: true, coursework: { provider: 'canvas', kind, id: String(id) } });
+  tasks.set('w_99', done('assignments', 99));
+  tasks.set('w_q5', done('assessments', 'q5'));
+  tasks.set('other', { ...done('assignments', 98), id: 'other', coursework: { provider: 'moodle', kind: 'assignments', id: '98' } });
+  assert.equal((await sync.reconcile(cache)).cleared, 2);
+  assert.deepEqual(invokeCalls.map((c) => [c.ch, c.payload.ignoreUrl.split('_').pop()]), [['dismissTodo', '99'], ['dismissTodo', '97']]);
+  assert.equal(tasks.size, 3, 'nothing is copied');
+  assert.match(toasts[0], /Nothing was submitted/);
 
-  // Clear from Canvas -> marks complete, NEVER deletes.
-  cache = { ...cache, todo: [] };
-  const r3 = await sync.reconcile(cache);
-  assert.equal(r3.completed, 1);
-  assert.equal(tasks.size, 1);
-  assert.equal([...tasks.values()][0].completed, true);
-  assert.equal(invokeCalls.length, 0, 'must never call submission or dismiss endpoint when dismissOnComplete is false');
+  // A tick waits a moment, so taking it back in time leaves Canvas alone.
+  tasks.set('w_98', done('assignments', 98));
+  await sync.handleTaskChange({ id: 'w_98', kind: 'created', origin: 'user' });
+  tasks.get('w_98').completed = false;
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(invokeCalls.length, 2);
+  tasks.get('w_98').completed = true;
+  await sync.handleTaskChange({ id: 'w_98', kind: 'updated', origin: 'user' });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(invokeCalls.length, 3);
+  assert.equal(cache.todo.length, 0);
+
+  // A planner note becomes a task, once; gone from Canvas, its task is finished and kept.
+  memStorage.set('todoSyncConfig', { dismissOnComplete: false, syncPlannerNotes: true });
+  cache.plannerNotes = [{ id: 7, title: 'Buy a lab coat', todo_date: '2026-12-25T23:59:00Z' }];
+  assert.equal((await sync.reconcile(cache)).created, 1);
+  assert.equal((await sync.reconcile(cache)).created, 0);
+  cache.plannerNotes = [];
+  assert.equal((await sync.reconcile(cache)).completed, 1);
+  assert.equal([...tasks.values()].find((t) => t.title === 'Buy a lab coat').completed, true);
   delete globalThis.CanvasTodoSync;
 });
 

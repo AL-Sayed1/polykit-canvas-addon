@@ -65,6 +65,13 @@
       getAuth: () => auth,
     }) || null;
 
+    /** Assignments and quizzes are in Tasks by themselves (PolyKit 4.4.0). This opens that task beside the page. */
+    const plan = (kind, id) => {
+      const quiz = kind === 'assignments' && (cache.assessments || []).find((q) => String(q.assignment_id || '') === String(id));
+      const ref = quiz ? { kind: 'assessments', id: String(quiz.id) } : { kind, id: String(id) };
+      if (!api.tasks.open(ref)) api.toast('Canvas has not sent this one yet. Sync and try again.');
+    };
+
     const openConnect = () => pkRoot.CanvasConnectSheet?.open({
       api,
       auth,
@@ -195,10 +202,10 @@
         });
       } else if (tab === 'assignments') {
         const groups = await ask('assignmentGroups');
-        if (groups) pkRoot.CanvasAssignmentsView.render({ container: mainEl, courseId: cid, groups, openId: itemId, api, onRoute: handleRoute });
+        if (groups) pkRoot.CanvasAssignmentsView.render({ container: mainEl, courseId: cid, groups, openId: itemId, api, onRoute: handleRoute, onPlan: plan });
       } else if (tab === 'quizzes') {
         const quizzes = await ask('quizzes');
-        if (quizzes) pkRoot.CanvasQuizzesView.render({ container: mainEl, courseId: cid, quizzes, openId: itemId, onPullQuiz: (c, q) => openQuizImport(c, q) });
+        if (quizzes) pkRoot.CanvasQuizzesView.render({ container: mainEl, courseId: cid, quizzes, openId: itemId, onPullQuiz: (c, q) => openQuizImport(c, q), onPlan: plan });
       } else if (tab === 'grades') {
         const groups = await ask('assignmentGroups');
         if (groups) pkRoot.CanvasGradesView.renderCourseGrades({ container: mainEl, groups, weighted: Boolean(course.apply_assignment_group_weights) });
@@ -290,11 +297,10 @@
             ...(cache.assignments || []).filter((a) => a.status === 'overdue').sort((a, b) => b.dueAt - a.dueAt),
           ];
         const notes = (Array.isArray(cache.plannerNotes) ? cache.plannerNotes : []).filter((n) => n?.workflow_state !== 'deleted');
-        const syncCfg = todoSync?.getConfig?.() || { enabled: false };
         body.innerHTML = `<div class="canvas-stack canvas-todo-page">
           <div class="canvas-section-head">
             <strong>To Do &amp; Upcoming (${todoItems.length})</strong>
-            <button type="button" class="btn btn-ghost btn-sm" id="canvas-todo-sync-settings">${syncCfg.enabled ? 'Copied to Tasks: On' : 'Copy to Tasks…'}</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="canvas-todo-tasks">Open Tasks</button>
           </div>
           ${todoItems.length ? todoItems.map((it) => {
             const isRaw = Boolean(it.assignment || it.quiz || it.ignore);
@@ -310,6 +316,7 @@
               <div class="canvas-row-text"><div class="canvas-rail-code mono">${esc(sub)}</div><strong>${esc(title)}</strong>${due ? `<div class="canvas-course-meta">${it.status === 'overdue' ? 'Missing, was due' : 'Due'} ${esc(dayTime(due))}</div>` : ''}</div>
               <div class="wrap-flex canvas-row-actions">
                 ${ignoreUrl ? `<button type="button" class="btn btn-ghost btn-sm" data-todo-dismiss="${esc(ignoreUrl)}" title="Dismiss from Canvas To-Do (does not submit)">Dismiss</button>` : ''}
+                ${target ? `<button type="button" class="btn btn-sm" data-todo-plan="${esc(target)}" data-plan-kind="${quizId ? 'assessments' : 'assignments'}" title="Choose a day to do it, set a reminder, add a checklist or notes">Plan It</button>` : ''}
                 ${cid ? `<button type="button" class="btn btn-sm" data-todo-cid="${esc(cid)}" data-todo-tab="${tab}" data-todo-item="${esc(target)}">Open</button>` : ''}
               </div>
             </div>`;
@@ -331,7 +338,8 @@
             <button type="button" class="btn btn-ghost btn-sm" data-note-del="${esc(n.id)}" title="Delete planner note">Delete</button>
           </div>`).join('') : '<div class="card"><p class="pk-muted-text">No personal planner notes yet.</p></div>'}
         </div>`;
-        body.querySelector('#canvas-todo-sync-settings')?.addEventListener('click', () => todoSync?.revealSettings?.());
+        body.querySelector('#canvas-todo-tasks').addEventListener('click', () => api.views.show('tasks'));
+        body.querySelectorAll('[data-todo-plan]').forEach((b) => b.addEventListener('click', () => plan(b.dataset.planKind, b.dataset.todoPlan)));
         body.querySelectorAll('[data-todo-cid]').forEach((b) => b.addEventListener('click', () => openCourse(b.dataset.todoCid, b.dataset.todoTab, b.dataset.todoItem)));
         body.querySelectorAll('[data-todo-dismiss]').forEach((b) => b.addEventListener('click', async () => {
           const ignoreUrl = b.dataset.todoDismiss;

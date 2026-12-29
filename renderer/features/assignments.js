@@ -23,7 +23,7 @@
     return pill('neutral', 'To Do');
   }
 
-  function render({ container, courseId, groups = [], openId = '', api, onRoute }) {
+  function render({ container, courseId, groups = [], openId = '', api, onRoute, onPlan }) {
     const { esc, dayTime, plural, openWeb } = pkRoot.CanvasUi;
     let sortMode = 'groups';
     const allAssignments = groups.flatMap((g) => g.assignments || []);
@@ -181,7 +181,7 @@
       container.innerHTML = `<div class="card canvas-stack">
         <div class="canvas-section-head">
           <button type="button" class="btn btn-sm" id="canvas-assign-back">&larr; Assignments</button>
-          <div class="wrap-flex">${statusPill(a)}<button type="button" class="btn btn-ghost btn-sm" id="canvas-assign-ext">Open in Canvas &#8599;</button></div>
+          <div class="wrap-flex">${statusPill(a)}<button type="button" class="btn btn-sm" id="canvas-assign-plan" title="Choose a day to do it, set a reminder, add a checklist or notes">Plan It</button><button type="button" class="btn btn-ghost btn-sm" id="canvas-assign-ext">Open in Canvas &#8599;</button></div>
         </div>
         <h3 class="canvas-detail-title">${esc(a.name)}</h3>
         <div class="canvas-course-meta">${esc(scored)}${esc(pts)}${a.due_at ? `Due ${esc(dayTime(a.due_at))}` : 'No due date'}${esc(handedIn)}${esc(attempts)}</div>
@@ -201,6 +201,7 @@
         draft = emptyDraft();
         draw();
       });
+      on('#canvas-assign-plan', 'click', () => onPlan?.('assignments', a.id));
       on('#canvas-assign-ext', 'click', () => openWeb(a.html_url));
       on('#canvas-submit-text', 'input', (e) => { draft.text = e.target.value; });
       on('#canvas-submit-url', 'input', (e) => { draft.url = e.target.value; });

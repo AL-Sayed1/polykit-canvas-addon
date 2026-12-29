@@ -1,17 +1,15 @@
-// Opt-in Canvas To-Do & Planner Notes <-> PolyKit Tasks sync.
-// Invariant I-6: checking off a task in PolyKit NEVER submits or mutates coursework.
-// Only optional To-Do dismissal (ignore endpoint) and personal Planner Notes sync back to Canvas.
-// Cleared Canvas items are marked complete in PolyKit — NEVER deleted — so linked notes/decks stay intact.
+// Canvas and PolyKit's Tasks. Assignments and quizzes are in Tasks by themselves (the coursework provider in main.js), so
+// nothing is copied. Two things can be switched on: work ticked off in Tasks leaves the Canvas To-Do list too, and personal
+// planner notes and tasks follow each other.
+// Invariant I-6: ticking a task off NEVER submits or changes coursework. A planner note that is gone from Canvas finishes
+// its task, it never deletes it.
 (function attachCanvasTodoSync(pkRoot) {
   'use strict';
 
   const CONFIG_KEY = 'todoSyncConfig';
   const MAP_KEY = 'todoSyncMap';
-  const DEFAULT_CONFIG = Object.freeze({
-    enabled: false,
-    dismissOnComplete: false,
-    syncPlannerNotes: false,
-  });
+  const DEFAULT_CONFIG = Object.freeze({ dismissOnComplete: false, syncPlannerNotes: false });
+  const UNDO_MS = 12000; // a tick can be taken back this long before Canvas hears of it
 
   const pad2 = (n) => String(n).padStart(2, '0');
   const toDateAndTime = (iso) => {
@@ -24,11 +22,12 @@
     };
   };
 
-  function todoKeyOf(item) {
-    const type = String(item?.type || 'item');
-    const id = item?.assignment?.id || item?.quiz?.id || item?.context_name || '';
-    const ref = item?.html_url || item?.ignore || '';
-    return `todo:${type}:${id}:${ref}`;
+  /** The assignment or quiz a Canvas To-Do item is about, as PolyKit's tasks name it: { kind, id }, or null. */
+  function workOf(item, assessments = []) {
+    const graded = item?.assignment?.id && assessments.find((q) => String(q.assignment_id || '') === String(item.assignment.id));
+    const quiz = item?.quiz?.id || item?.assignment?.quiz_id || graded?.id;
+    if (quiz) return { kind: 'assessments', id: String(quiz) };
+    return item?.assignment?.id ? { kind: 'assignments', id: String(item.assignment.id) } : null;
   }
 
   function courseCodeFor(item, courses = []) {
@@ -40,28 +39,6 @@
     const raw = String(item?.context_name || '').trim();
     if (!raw) return 'CANVAS';
     return raw.split(/[\s—:-]+/)[0].slice(0, 12).toUpperCase() || 'CANVAS';
-  }
-
-  function todoSpec(item, courses) {
-    const key = todoKeyOf(item);
-    const title = String(item?.assignment?.name || item?.quiz?.title || item?.title || 'Canvas item').trim();
-    const courseCode = courseCodeFor(item, courses);
-    const dueIso = item?.assignment?.due_at || item?.quiz?.due_at || item?.due_at || '';
-    const { dueDate, dueTime } = toDateAndTime(dueIso);
-    const url = String(item?.html_url || '').trim();
-    const ignoreUrl = String(item?.ignore || '').trim();
-    const notes = [`[Canvas To-Do] ${courseCode}`, url].filter(Boolean).join('\n');
-    return {
-      key,
-      title,
-      courseCode,
-      dueDate,
-      dueTime,
-      notes,
-      ignoreUrl,
-      assignmentId: item?.assignment?.id || null,
-      isExam: item?.type === 'quiz' || Boolean(item?.quiz),
-    };
   }
 
   function plannerNoteSpec(note, courses) {
@@ -91,12 +68,18 @@
     }
   }
 
-  function init({ api, getCache, getAuth }) {
+  function init({ api, getCache, getAuth, wait = UNDO_MS }) {
     let reconciling = false;
     let lastStatus = '';
     let settingsCard = null;
+    let clearing = null;
 
-    const getConfig = () => ({ ...DEFAULT_CONFIG, ...(readStorage(api, CONFIG_KEY, {}) || {}) });
+    /** Up to 1.2.1 one switch (`enabled`) copied the To-Do list and the other two depended on it. */
+    const getConfig = () => {
+      const { enabled, dismissOnComplete, syncPlannerNotes } = readStorage(api, CONFIG_KEY, {}) || {};
+      const on = enabled !== false;
+      return { dismissOnComplete: on && Boolean(dismissOnComplete), syncPlannerNotes: on && Boolean(syncPlannerNotes) };
+    };
     const saveConfig = (next) => {
       const cfg = { ...DEFAULT_CONFIG, ...next };
       writeStorage(api, CONFIG_KEY, cfg);
@@ -106,7 +89,7 @@
     const getMap = () => {
       const raw = readStorage(api, MAP_KEY, null);
       return {
-        todos: raw && typeof raw.todos === 'object' && raw.todos ? { ...raw.todos } : {},
+        dismissed: Array.isArray(raw?.dismissed) ? [...raw.dismissed] : [],
         plannerNotes: raw && typeof raw.plannerNotes === 'object' && raw.plannerNotes ? { ...raw.plannerNotes } : {},
       };
     };
@@ -121,96 +104,49 @@
     const updateControls = () => {
       if (!settingsCard) return;
       const cfg = getConfig();
-      const enabledEl = settingsCard.querySelector('#canvas-sync-todos-enabled');
-      const dismissEl = settingsCard.querySelector('#canvas-sync-todos-dismiss');
-      const notesEl = settingsCard.querySelector('#canvas-sync-planner-notes');
-      const syncBtn = settingsCard.querySelector('#canvas-sync-todos-now');
-      if (enabledEl) enabledEl.checked = Boolean(cfg.enabled);
-      if (dismissEl) {
-        dismissEl.checked = Boolean(cfg.dismissOnComplete);
-        dismissEl.disabled = !cfg.enabled;
+      settingsCard.querySelector('#canvas-sync-todos-dismiss').checked = cfg.dismissOnComplete;
+      settingsCard.querySelector('#canvas-sync-planner-notes').checked = cfg.syncPlannerNotes;
+      settingsCard.querySelector('#canvas-sync-todos-now').disabled = !(cfg.dismissOnComplete || cfg.syncPlannerNotes) || !getAuth()?.authenticated;
+    };
+
+    /** Takes work that is ticked off in Tasks, and not handed in, off the Canvas To-Do list. → how many */
+    const clearDone = async (cache) => {
+      const done = new Set(api.tasks.list().filter((t) => t.completed && t.coursework?.provider === 'canvas').map((t) => `${t.coursework.kind}:${t.coursework.id}`));
+      const map = getMap();
+      let cleared = 0;
+      for (const item of Array.isArray(cache.todo) ? cache.todo : []) {
+        const work = workOf(item, cache.assessments || []);
+        if (!work || !item.ignore || !done.has(`${work.kind}:${work.id}`) || map.dismissed.includes(item.ignore)) continue;
+        const res = await api.invoke('dismissTodo', { ignoreUrl: item.ignore }).catch(() => null);
+        if (!res?.success) continue;
+        map.dismissed = [item.ignore, ...map.dismissed].slice(0, 200);
+        cleared += 1;
       }
-      if (notesEl) {
-        notesEl.checked = Boolean(cfg.syncPlannerNotes);
-        notesEl.disabled = !cfg.enabled;
+      if (cleared) {
+        cache.todo = cache.todo.filter((item) => !map.dismissed.includes(item.ignore));
+        saveMap(map);
+        api.toast(cleared === 1 ? 'Cleared from your Canvas To-Do list. Nothing was submitted.' : `Cleared ${cleared} from your Canvas To-Do list. Nothing was submitted.`);
       }
-      if (syncBtn) syncBtn.disabled = !cfg.enabled || !getAuth()?.authenticated;
+      return cleared;
     };
 
     const reconcile = async (cacheInput = null) => {
       const cfg = getConfig();
-      if (!cfg.enabled || !api.tasks?.create || !api.tasks?.read || !api.tasks?.update) {
-        return { skipped: true, created: 0, updated: 0, completed: 0 };
-      }
+      if (!cfg.dismissOnComplete && !cfg.syncPlannerNotes) return { skipped: true, created: 0, updated: 0, completed: 0, cleared: 0 };
       if (reconciling) return { skipped: true, busy: true };
       reconciling = true;
       let created = 0;
       let updated = 0;
       let completed = 0;
+      let cleared = 0;
       try {
         const cache = cacheInput || getCache() || {};
         const courses = Array.isArray(cache.courses) ? cache.courses : [];
-        const todos = Array.isArray(cache.todo) ? cache.todo : [];
         const plannerNotes = Array.isArray(cache.plannerNotes) ? cache.plannerNotes : [];
+        if (cfg.dismissOnComplete) cleared = await clearDone(cache);
+
+        // Personal planner notes, both ways.
         const map = getMap();
-
-        // 1. Sync Canvas To-Dos (one-way Canvas -> PolyKit for coursework status).
-        const seenTodoKeys = new Set();
-        for (const item of todos) {
-          const spec = todoSpec(item, courses);
-          seenTodoKeys.add(spec.key);
-          const entry = map.todos[spec.key];
-          if (entry?.taskId) {
-            const existing = await api.tasks.read(entry.taskId).catch(() => null);
-            if (existing) {
-              const patch = {};
-              if (existing.title !== spec.title) patch.title = spec.title;
-              if (spec.dueDate && existing.dueDate !== spec.dueDate) patch.dueDate = spec.dueDate;
-              if (spec.dueTime && existing.dueTime !== spec.dueTime) patch.dueTime = spec.dueTime;
-              if (existing.courseCode !== spec.courseCode) patch.courseCode = spec.courseCode;
-              if (Object.keys(patch).length) {
-                await api.tasks.update(existing.id, patch, { expectedRevision: existing.rev || 0 }).catch(() => null);
-                updated += 1;
-              }
-              entry.ignoreUrl = spec.ignoreUrl || entry.ignoreUrl || '';
-              entry.title = spec.title;
-              entry.courseCode = spec.courseCode;
-              continue;
-            }
-          }
-          const createdTask = await api.tasks.create({
-            title: spec.title,
-            courseCode: spec.courseCode,
-            dueDate: spec.dueDate,
-            dueTime: spec.dueTime,
-            notes: spec.notes,
-            isExam: spec.isExam,
-            assignmentId: spec.assignmentId,
-            ext: { kind: 'todo', todoKey: spec.key, ignoreUrl: spec.ignoreUrl },
-          }).catch(() => null);
-          if (createdTask?.id) {
-            map.todos[spec.key] = {
-              taskId: createdTask.id,
-              ignoreUrl: spec.ignoreUrl,
-              courseCode: spec.courseCode,
-              title: spec.title,
-              dismissed: false,
-            };
-            created += 1;
-          }
-        }
-
-        // Mark cleared Canvas To-Dos complete (NEVER delete so linked notes/decks stay intact).
-        for (const [key, entry] of Object.entries(map.todos)) {
-          if (seenTodoKeys.has(key) || !entry?.taskId) continue;
-          const existing = await api.tasks.read(entry.taskId).catch(() => null);
-          if (existing && !existing.completed) {
-            await api.tasks.update(existing.id, { completed: true }, { expectedRevision: existing.rev || 0 }).catch(() => null);
-            completed += 1;
-          }
-        }
-
-        // 2. Sync personal Canvas Planner Notes (two-way when syncPlannerNotes is enabled).
         if (cfg.syncPlannerNotes) {
           const seenNoteIds = new Set();
           for (const note of plannerNotes) {
@@ -266,7 +202,7 @@
 
         saveMap(map);
         setStatus(`Last sync: ${created} added, ${updated} updated, ${completed} completed.`);
-        return { skipped: false, created, updated, completed };
+        return { skipped: false, created, updated, completed, cleared };
       } finally {
         reconciling = false;
       }
@@ -274,25 +210,18 @@
 
     // React to PolyKit task changes (never submits coursework; I-6).
     const handleTaskChange = async (record) => {
-      if (!record || record.origin === 'addon:canvas' || record.kind !== 'updated') return;
+      if (!record || record.origin === 'addon:canvas' || !['created', 'updated'].includes(record.kind)) return;
       const cfg = getConfig();
-      if (!cfg.enabled || !api.tasks?.read) return;
-      const map = getMap();
-
-      const todoEntry = Object.values(map.todos).find((e) => e?.taskId === record.id);
-      if (todoEntry) {
-        if (!cfg.dismissOnComplete || !todoEntry.ignoreUrl || todoEntry.dismissed) return;
+      if (cfg.dismissOnComplete) {
         const task = await api.tasks.read(record.id).catch(() => null);
-        if (task?.completed) {
-          const res = await api.invoke('dismissTodo', { ignoreUrl: todoEntry.ignoreUrl }).catch(() => null);
-          if (res?.success) {
-            todoEntry.dismissed = true;
-            saveMap(map);
-            api.toast('Cleared from your Canvas To-Do list. Nothing was submitted.');
-          }
+        if (task?.completed && task.coursework?.provider === 'canvas') {
+          clearTimeout(clearing);
+          clearing = setTimeout(() => clearDone(getCache() || {}), wait);
+          return;
         }
-        return;
       }
+      if (record.kind !== 'updated') return;
+      const map = getMap();
 
       if (!cfg.syncPlannerNotes) return;
       const notePair = Object.entries(map.plannerNotes).find(([, e]) => e?.taskId === record.id);
@@ -324,49 +253,37 @@
     // Settings card in Settings -> Addons.
     if (api.settings?.addSection) {
       settingsCard = api.settings.addSection({
-        title: 'Canvas To-Do & Tasks Sync',
+        title: 'Canvas and Tasks',
         section: 'addons',
         html: `
           <div class="canvas-sync-settings">
-            <label class="canvas-sync-option">
-              <input type="checkbox" id="canvas-sync-todos-enabled" />
-              <span>
-                <strong>Sync Canvas To-Dos to Tasks</strong>
-                <span class="canvas-sync-desc">Copies your Canvas To-Do items into Tasks, tagged by course. Items you finish in Canvas are ticked off in Tasks, never deleted.</span>
-              </span>
-            </label>
+            <p class="canvas-sync-desc">Your Canvas assignments and quizzes are in Tasks and the Calendar by themselves.</p>
             <label class="canvas-sync-option">
               <input type="checkbox" id="canvas-sync-todos-dismiss" />
               <span>
-                <strong>Clear Canvas To-Dos you tick off in Tasks</strong>
-                <span class="canvas-sync-desc">Removes the item from your Canvas To-Do list only. It never submits an assignment or quiz.</span>
+                <strong>Clear what I tick off from my Canvas To-Do list</strong>
+                <span class="canvas-sync-desc">It only leaves the list on Canvas. Nothing is submitted.</span>
               </span>
             </label>
             <label class="canvas-sync-option">
               <input type="checkbox" id="canvas-sync-planner-notes" />
               <span>
-                <strong>Sync Canvas planner notes both ways</strong>
+                <strong>Keep my Canvas planner notes and Tasks the same</strong>
                 <span class="canvas-sync-desc">Your Canvas planner notes become tasks, and changes you make to those tasks go back to Canvas.</span>
               </span>
             </label>
             <div class="canvas-sync-actions">
               <button type="button" class="btn btn-sm" id="canvas-sync-todos-now">Sync Now</button>
-              <span class="pk-muted-text" id="canvas-todo-sync-status">${lastStatus || 'Sync is off by default.'}</span>
+              <span class="pk-muted-text" id="canvas-todo-sync-status">${lastStatus}</span>
             </div>
           </div>`,
       });
-      settingsCard.querySelector('#canvas-sync-todos-enabled')?.addEventListener('change', async (e) => {
-        const next = saveConfig({ ...getConfig(), enabled: e.target.checked });
-        if (next.enabled) await reconcile();
-        else setStatus('Sync paused. Existing synced tasks remain untouched.');
-      });
-      settingsCard.querySelector('#canvas-sync-todos-dismiss')?.addEventListener('change', (e) => {
-        saveConfig({ ...getConfig(), dismissOnComplete: e.target.checked });
-      });
-      settingsCard.querySelector('#canvas-sync-planner-notes')?.addEventListener('change', async (e) => {
-        const next = saveConfig({ ...getConfig(), syncPlannerNotes: e.target.checked });
-        if (next.enabled && next.syncPlannerNotes) await reconcile();
-      });
+      for (const [id, key] of [['#canvas-sync-todos-dismiss', 'dismissOnComplete'], ['#canvas-sync-planner-notes', 'syncPlannerNotes']]) {
+        settingsCard.querySelector(id).addEventListener('change', async (e) => {
+          saveConfig({ ...getConfig(), [key]: e.target.checked });
+          if (e.target.checked) await reconcile();
+        });
+      }
       settingsCard.querySelector('#canvas-sync-todos-now')?.addEventListener('click', async () => {
         setStatus('Syncing…');
         await reconcile();
@@ -378,10 +295,9 @@
       reconcile,
       getConfig,
       getMap,
-      revealSettings: () => (settingsCard ? api.settings?.reveal?.(settingsCard) : null),
       handleTaskChange,
     };
   }
 
-  pkRoot.CanvasTodoSync = { init, todoKeyOf, todoSpec, plannerNoteSpec };
+  pkRoot.CanvasTodoSync = { init, workOf, plannerNoteSpec };
 })(typeof window !== 'undefined' ? window : globalThis);
