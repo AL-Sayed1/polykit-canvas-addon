@@ -108,6 +108,7 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
       const courseIds = (courses || []).map((c) => c.id).filter(Boolean);
       const prev = api.cache.readJson(CACHE_FILE, {}) || {};
       let missed = 0;
+      let workAt = Date.now(); // how new the work's statuses are
       /** Keeps what the last sync had for a part Canvas could not be asked about now. A part that is closed is empty. */
       const orKeep = (promise, kept) => promise.catch((err) => {
         if (err?.tokenExpired) throw err;
@@ -116,6 +117,11 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
         return { kept: Array.isArray(kept) ? kept : [] };
       });
       const keptOf = (r) => r?.kept || null;
+      const orKeepWork = async (promise, kept) => {
+        const got = await orKeep(promise, kept);
+        if (keptOf(got)) workAt = Math.min(workAt, Date.parse(prev.workAt || prev.syncedAt) || 0);
+        return got;
+      };
       const listOf = (r) => keptOf(r) || (Array.isArray(r) ? r : []);
       const ofCourse = (list, cid) => (list || []).filter((x) => String(x.courseId) === String(cid));
 
@@ -129,9 +135,9 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
       const perCourse = [];
       for (let i = 0; i < courseIds.length; i += COURSES_AT_ONCE) {
         perCourse.push(...await Promise.all(courseIds.slice(i, i + COURSES_AT_ONCE).map(async (cid) => {
-          const assignments = await orKeep(client.getAssignments(cid), ofCourse(prev.assignments, cid));
+          const assignments = await orKeepWork(client.getAssignments(cid), ofCourse(prev.assignments, cid));
           const known = Array.isArray(assignments) ? assignments : null;
-          const quizzes = await orKeep(client.getQuizzes(cid, known), ofCourse(prev.assessments, cid));
+          const quizzes = await orKeepWork(client.getQuizzes(cid, known), ofCourse(prev.assessments, cid));
           return { cid, assignments, quizzes, known };
         })));
       }
@@ -246,6 +252,7 @@ function registerCoreIpc({ api, stateStore, client, webReview }) {
 
       const payload = {
         syncedAt: new Date().toISOString(),
+        workAt: new Date(workAt).toISOString(),
         courses: normCourses,
         assignments: flatAssignments,
         assessments: flatQuizzes,
@@ -286,6 +293,7 @@ function markSubmitted(api, assignmentId, submission) {
   if (!(cache.assignments || []).some(isIt)) return;
   const next = {
     ...cache,
+    workAt: new Date().toISOString(),
     assignments: cache.assignments.map((a) => (isIt(a) ? { ...a, status: 'submitted', submission: { ...(a.submission || {}), ...(submission || {}), missing: false } } : a)),
     todo: (cache.todo || []).filter((t) => String(t.assignment?.id || '') !== id),
   };

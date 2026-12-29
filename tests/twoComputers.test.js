@@ -165,3 +165,36 @@ test('coming from 1.2.1: the tasks made then are kept, and another account does 
   await planner(tasks, storage, who(1), [note(98, 'Lab 2')]).reconcile();
   assert.deepEqual([...tasks.values()].map((t) => t.completed), [true, false]);
 });
+
+/** What the page gives PolyKit about whose work it is and how new it is. */
+async function providerOf(c) {
+  let init = null;
+  let given = null;
+  const any = () => new Proxy(function f() {}, { get: (_t, k) => (k === 'then' || k === Symbol.iterator ? undefined : any()), apply: () => any() });
+  globalThis.PolyKitAddons = { register: (_id, fn) => { init = fn; } };
+  const files = require('../addon.json').renderer.scripts.map((f) => path.join(__dirname, '..', f));
+  for (const f of files) { delete require.cache[f]; require(f); }
+  const api = { invoke: async (ch, ...args) => (ch === 'status' || ch === 'cached' ? c.call(ch, ...args) : { success: false }), coursework: { registerProvider: (d) => { given = d; } }, views: { add: () => ({ querySelector: () => null, querySelectorAll: () => [] }), show() {} }, ui: { sheet: async () => null } };
+  await init(new Proxy(api, { get: (t, k) => (k in t ? t[k] : any()) }));
+  return given;
+}
+
+test('PolyKit is told whose work this is and how new it is, so tasks of two accounts stay apart', async () => {
+  const c = computer();
+  assert.equal((await providerOf(c)).account(), null);
+  c.signIn('https://a.example.edu', 7);
+  assert.deepEqual((await providerOf(c)).account(), { site: 'https://a.example.edu', user: 7 });
+  let essays = async () => [{ id: 4, name: 'Essay' }];
+  const none = async () => [];
+  Object.assign(c.client, { getCourses: async () => [{ id: 1, name: 'Course' }], getAssignments: (...a) => essays(...a), getTodo: none, getPlannerNotes: none, getCalendarEvents: none, getConversations: none, getQuizzes: none, getAnnouncements: none, getModules: none, getFolders: none, getFiles: none });
+  const newness = async () => Date.parse((await providerOf(c)).syncedAt());
+  assert.ok((await c.call('sync')).success);
+  const first = await newness();
+  assert.ok(Date.now() - first < 5000);
+  // Canvas did not answer for the assignments: the kept ones are as old as they were.
+  await new Promise((r) => setTimeout(r, 5));
+  essays = async () => { throw new Error('no answer'); };
+  assert.equal((await c.call('sync')).partial, true);
+  assert.equal(await newness(), first);
+  mainMod.deactivate();
+});

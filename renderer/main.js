@@ -550,6 +550,9 @@
       capabilities: ['courses', 'assignments', 'assessments', 'grades', 'announcements', 'messages', 'quizzes', 'materials'],
       getData: (kind) => (kind === 'assignments' ? plainAssignments() : Array.isArray(cache[kind]) ? cache[kind] : []),
       openItem,
+      // Another computer may use another account: PolyKit keeps its tasks apart by this.
+      account: () => (auth.baseUrl && auth.userInfo?.id ? { site: auth.baseUrl, user: auth.userInfo.id } : null),
+      syncedAt: () => cache.workAt || cache.syncedAt || '',
     });
 
     api.accounts.register({
