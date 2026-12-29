@@ -1,4 +1,28 @@
 {
-  "category": "LMS",
-  "summary": "Connect any Canvas LMS site with a Canvas-native layout: course cards, modules, guarded submissions, What-If grades, offline files, Study Hub quiz import (Classic + New Quizzes), and read-only AI tools."
+  "category": "Courses",
+  "tags": [
+    "Assignments",
+    "Deadlines",
+    "Offline files",
+    "AI tools"
+  ],
+  "summary": "Canvas the way you know it, with your notes and cards beside it.",
+  "description": [
+    "Course cards, modules, files and grades, laid out the way Canvas does it, so there is nothing new to learn.",
+    "Type a score you hope for and see what it does to your grade. Files open right in PolyKit, and deadlines land on Today."
+  ],
+  "pictures": [
+    {
+      "file": "store/1.webp",
+      "caption": "Your courses, and what is coming up"
+    },
+    {
+      "file": "store/2.webp",
+      "caption": "Modules, with what you have finished"
+    },
+    {
+      "file": "store/3.webp",
+      "caption": "Try a score and see your grade move"
+    }
+  ]
 }
